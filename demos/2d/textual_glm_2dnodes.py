@@ -202,7 +202,6 @@ class Demo3dView(App):
         
     }
     TT3DView {
-        
         height: 100%;
         width: 5fr;
     }
