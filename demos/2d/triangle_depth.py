@@ -46,7 +46,7 @@ class GLMTester(TT3DView):
     def initialize(self):
         
         # prepare a bunch of material
-        self.rc.texture_array, self.rc.material_buffer = MaterialPerfab.set_0()
+        self.rc.texture_array, self.rc.material_buffer = MaterialPerfab.rust_set_0()
         # create a root node 
         self.root2Dnode = TT2DNode()
 
