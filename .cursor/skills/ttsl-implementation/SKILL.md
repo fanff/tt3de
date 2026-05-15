@@ -1,6 +1,6 @@
 ---
 name: ttsl-implementation
-description: Implements or changes Tiny Tiny Shader Language (TTSL) shaders, compiler, VM opcodes, or TTSL-related docs in tt3de. Use when writing TTSL source, editing python/tt3de/ttsl/, Rust TTSL VM/material paths, or when the user mentions TTSL, shader materials, bytecode, builtins (tt_FragCoord, tt_Time), or all_passes_compilation.
+description: Implements or changes Tiny Tiny Shader Language (TTSL) shaders, compiler, VM opcodes, or TTSL-related docs in tt3de. Use when writing TTSL source, editing python/tt3de/ttsl/, Rust TTSL VM/material paths,   or when the user mentions TTSL, shader materials, bytecode, builtins (tt_FragCoord, tt_Time), all_passes_compilation, ttsl_run, ShaderPy, gen-opcodes, low_level_def, or opcode definitions.
 disable-model-invocation: true
 ---
 
@@ -18,9 +18,9 @@ Read these before changing behavior; they are the contract:
 
 ## Authoring shader source
 
-- **Return type**: `(front, back, glyph)` as `(vec3, vec3, int)`, matching VM `OP_RET`. Annotate `tuple[vec3, vec3, int]` (or `typing.Tuple[...]`) when typing the entry function.
+- **Return type**: `(front, back, glyph)` as `(vec4, vec4, int)`, matching VM `OP_RET`. Annotate `tuple[vec4, vec4, int]` (or `typing.Tuple[...]`) when typing the entry function.
 - **Per-cell builtins** (`tt_FragCoord`, `tt_FragPos`, `tt_TexCoord0`, `tt_TexCoord1`, `tt_FrontFacing`, `tt_PrimitiveID`): known to the compiler; see `ttsl_compiler.md` for parameter declarations vs implicit slots.
-- **Engine uniforms** (`tt_Time`, `tt_DeltaTime`, `tt_Frame`, `tt_Resolution`): include in `globals_dict` with the types documented in `ttsl.md` / `ttsl_compiler.md`; wire runtime setters and `ShaderPy.*_reg` to match `RegisterSettings` after `all_passes_compilation`.
+- **Engine uniforms** (`tt_Time`, `tt_DeltaTime`, `tt_Frame`, `tt_Resolution`, `tt_Near`, `tt_Far`): include in `globals_dict` with the types documented in `ttsl.md` / `ttsl_compiler.md`; wire runtime setters and `ShaderPy.*_reg` to match `RegisterSettings` after `all_passes_compilation`.
 - **Naming**: `tt_` + CamelCase, analogous to GLSL `gl_`.
 - **Sampling**: only `tt_texture(index: int, coord: vec2) -> vec4` (and `tt_texelFetch` when implemented end-to-end—confirm opcode + compiler + tests). Use `tt_TexCoord*` for interpolated coords. Standalone Python `ttsl_run` does not bind textures; expect black or engine-defined fallback unless exercising through `Shader` + `TextureBuffer`.
 - **Python next to shaders**: `from pyglm import glm` (same prelude convention as AGENTS.md).
@@ -58,10 +58,10 @@ Signature: `func(x) -> T` where input and output share the same type (F32, V2, V
 
 3. **`python/tt3de/ttsl/compiler.py`** — Five touch points:
    - `NATIVE_UNI_OPS_TYPE` dict — add `"myop": (IRType.F32, IRType.V2, IRType.V3, IRType.V4)`.
-   - `compile_expr` bare-call list — add `"myop"` to the `func.id in ("sin", "abs", "cos", ...)` tuple (around line 444). The `glm.myop(...)` path is handled automatically by the existing `NATIVE_UNI_OPS_TYPE` check.
-   - `type_of` for `ast.Name` — add `"myop"` to the `node.id in ("abs", "sin", "cos", ...)` tuple.
-   - `type_of` for `ast.Attribute` — add `"myop"` to the `node.attr in ("sin", "cos", ...)` tuple.
-   - `opcode_for_uniop` — add `"myop": OpCodes.MYOP` to the `name_to_op` dict.
+   - `compile_expr` bare-call list — add `"myop"` to the `func.id in ("sin", "abs", "cos", "floor", "ceil", "fract", "normalize")` tuple. The `glm.myop(...)` path is handled automatically by the existing `NATIVE_UNI_OPS_TYPE` check.
+   - `type_of` for `ast.Name` — add `"myop"` to the `node.id in ("abs", "sin", "cos", "floor", "ceil", "fract", "normalize")` tuple.
+   - `type_of` for `ast.Attribute` — add `"myop"` to the `node.attr in ("sin", "cos", "floor", "ceil", "fract", "normalize")` tuple.
+   - `opcode_for_uniop` — add `"myop": OpCodes.MYOP` to the `name_to_op` dict (currently maps `sin`, `abs`, `floor`, `ceil`, `fract`, `normalize`).
 
 4. **Regenerate and rebuild** — `bash scripts/gen_opcodes.sh && cargo check --all-targets && uv run maturin develop`.
 

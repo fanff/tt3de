@@ -10,9 +10,10 @@ description: >-
   reasonable defaults the user can accept by shorthand. Use when adding or
   changing native operations, when the user mentions "low-level", "Rust
   binding", "pyo3", "*_py.rs", "hot path", "raster", "geombuffer",
-  "primitivbuffer", "vertexbuffer", "drawbuffer", "texturebuffer", "material
-  bridge", "maturin develop", or asks to expose a Rust function/class to
-  Python.
+  "primitivbuffer", "primitiv_building", "vertexbuffer", "drawbuffer",
+  "texturebuffer", "material bridge", "MaterialBufferPy", "DrawingBufferPy",
+  "render_primitive", "PixInfo", "maturin develop", or asks to expose a Rust
+  function/class to Python.
 disable-model-invocation: true
 ---
 
