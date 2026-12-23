@@ -561,6 +561,134 @@ mod tests {
         }
     }
 
+    /// Compile ``instrs`` with inputs a, b (V3, temps 1 2), t (F32, temp 3), i, j (I32,
+    /// temps 4 5), and results in temps 6 (V3), 7 (I32), 8 (F32), 9 (BOOL), 10 (V4).
+    fn compile_basic_op(instrs: &str) -> CompiledShader {
+        let json = format!(
+            r#"{{
+            "version": 1,
+            "entry": 0,
+            "inputs": [
+                {{"name": "a", "ty": "V3", "temp": 1, "reg": 4}},
+                {{"name": "b", "ty": "V3", "temp": 2, "reg": 5}},
+                {{"name": "t", "ty": "F32", "temp": 3, "reg": 4}},
+                {{"name": "i", "ty": "I32", "temp": 4, "reg": 4}},
+                {{"name": "j", "ty": "I32", "temp": 5, "reg": 5}}
+            ],
+            "temps": {{
+                "1": "V3", "2": "V3", "3": "F32", "4": "I32", "5": "I32",
+                "6": "V3", "7": "I32", "8": "F32", "9": "BOOL", "10": "V4",
+                "11": "F32", "12": "F32", "13": "F32"
+            }},
+            "consts": [],
+            "blocks": {instrs}
+        }}"#
+        );
+        compile_ttsl_json(&json).unwrap_or_else(|err| panic!("{instrs}: {err}"))
+    }
+
+    fn run_vec3_op(op: &str, src: &str) -> [f32; 3] {
+        let compiled = compile_basic_op(&format!(
+            r#"[{{"id": 0, "name": "entry", "instrs": [
+                {{"op": "{op}", "ty": "V3", "dst": 6, "src": {src}}},
+                {{"op": "read_axis_x", "ty": "F32", "dst": 11, "src": [6]}},
+                {{"op": "read_axis_y", "ty": "F32", "dst": 12, "src": [6]}},
+                {{"op": "read_axis_z", "ty": "F32", "dst": 13, "src": [6]}},
+                {{"op": "store_vec_from_scalar", "ty": "V4", "dst": 10, "src": [11, 12, 13, 3]}},
+                {{"op": "ret", "src": [10, 10, 4]}}
+            ]}}]"#
+        ));
+        let mut regs = Registers::new();
+        regs.v3[4] = Vec3::new(1.0, -2.0, 0.5);
+        regs.v3[5] = Vec3::new(3.0, -4.0, 0.5);
+        regs.f32_[4] = 0.25;
+        let (front, _back, _glyph) = compiled.run(&mut regs, None, None);
+        [front.x, front.y, front.z]
+    }
+
+    #[test]
+    fn min_mix_and_cos_work_on_each_lane() {
+        assert_eq!(run_vec3_op("min", "[1, 2]"), [1.0, -4.0, 0.5]);
+        assert_eq!(run_vec3_op("mix", "[1, 2, 3]"), [1.5, -2.5, 0.5]);
+        let cos = run_vec3_op("cos", "[1]");
+        for (got, x) in cos.into_iter().zip([1.0_f32, -2.0, 0.5]) {
+            assert!((got - x.cos()).abs() < 1e-6, "cos({x}) = {got}");
+        }
+    }
+
+    fn run_int_op(op: &str, src: &str, i: i32, j: i32) -> i32 {
+        let compiled = compile_basic_op(&format!(
+            r#"[{{"id": 0, "name": "entry", "instrs": [
+                {{"op": "{op}", "ty": "I32", "dst": 7, "src": {src}}},
+                {{"op": "ret", "src": [10, 10, 7]}}
+            ]}}]"#
+        ));
+        let mut regs = Registers::new();
+        regs.i32_[4] = i;
+        regs.i32_[5] = j;
+        compiled.run(&mut regs, None, None).2
+    }
+
+    #[test]
+    fn int_arithmetic() {
+        assert_eq!(run_int_op("store", "[4]", 42, 0), 42);
+        assert_eq!(run_int_op("add", "[4, 5]", 40, -2), 38);
+        assert_eq!(run_int_op("sub", "[4, 5]", 3, 10), -7);
+        assert_eq!(run_int_op("mul", "[4, 5]", -6, 7), -42);
+        assert_eq!(run_int_op("neg", "[4]", 5, 0), -5);
+    }
+
+    #[test]
+    fn to_float_keeps_the_sign() {
+        let compiled = compile_basic_op(
+            r#"[{"id": 0, "name": "entry", "instrs": [
+                {"op": "to_float", "ty": "F32", "dst": 8, "src": [4]},
+                {"op": "store_vec_from_scalar", "ty": "V4", "dst": 10, "src": [8, 8, 8, 8]},
+                {"op": "ret", "src": [10, 10, 4]}
+            ]}]"#,
+        );
+        for i in [0, 7, -3, 255] {
+            let mut regs = Registers::new();
+            regs.i32_[4] = i;
+            let (front, _back, _glyph) = compiled.run(&mut regs, None, None);
+            assert_eq!(front.x, i as f32);
+        }
+    }
+
+    #[test]
+    fn int_comparisons_are_signed() {
+        let holds = |op: &str, i: i32, j: i32| {
+            // the shader returns 0 when the test is true, 1 otherwise
+            let compiled = compile_basic_op(&format!(
+                r#"[
+                {{"id": 0, "name": "entry", "instrs": [
+                    {{"op": "{op}", "ty": "BOOL", "dst": 9, "src": [4, 5]}},
+                    {{"op": "jmp_if_false", "src": [9], "target": 2, "fallthrough": 1}}
+                ]}},
+                {{"id": 1, "name": "then", "instrs": [
+                    {{"op": "sub", "ty": "I32", "dst": 7, "src": [4, 4]}},
+                    {{"op": "ret", "src": [10, 10, 7]}}
+                ]}},
+                {{"id": 2, "name": "else", "instrs": [
+                    {{"op": "to_int", "ty": "I32", "dst": 7, "src": [3]}},
+                    {{"op": "ret", "src": [10, 10, 7]}}
+                ]}}
+            ]"#
+            ));
+            let mut regs = Registers::new();
+            regs.i32_[4] = i;
+            regs.i32_[5] = j;
+            regs.f32_[4] = 1.0;
+            compiled.run(&mut regs, None, None).2 == 0
+        };
+        for (i, j) in [(-1, 2), (2, -1), (3, 3)] {
+            assert_eq!(holds("cmp_gt", i, j), i > j, "{i} > {j}");
+            assert_eq!(holds("cmp_gte", i, j), i >= j, "{i} >= {j}");
+            assert_eq!(holds("cmp_eq", i, j), i == j, "{i} == {j}");
+            assert_eq!(holds("cmp_ne", i, j), i != j, "{i} != {j}");
+        }
+    }
+
     #[test]
     fn tt_light_without_env_is_zero() {
         let json = r#"{

@@ -48,6 +48,14 @@ ALLOWED_IR_TYPES = {
 
 VECTOR_CONSTRUCTORS = {"vec2": IRType.V2, "vec3": IRType.V3, "vec4": IRType.V4}
 
+MIN_MAX_OPCODES: Dict[str, OpCodes] = {"min": OpCodes.MIN, "max": OpCodes.MAX}
+
+# Scalar conversions: name -> (result type, opcode used when the type changes).
+CONVERSIONS: Dict[str, Tuple[IRType, OpCodes]] = {
+    "int": (IRType.I32, OpCodes.TO_INT),
+    "float": (IRType.F32, OpCodes.TO_FLOAT),
+}
+
 # TTSL light accessors: (arg_count, return_type, opcode). Index args are int.
 LIGHT_ACCESSORS: Dict[str, Tuple[int, IRType, OpCodes]] = {
     "tt_lightCount": (0, IRType.I32, OpCodes.TT_LIGHT_COUNT),
@@ -107,15 +115,16 @@ NATIVE_UNI_OPS_TYPE = {
     "norm": (IRType.V2, IRType.V3, IRType.V4),
     "normalize": (IRType.V2, IRType.V3, IRType.V4),
     "length": (IRType.V2, IRType.V3, IRType.V4),
+    "min": (IRType.F32, IRType.V2, IRType.V3, IRType.V4),
     "max": (IRType.F32, IRType.V2, IRType.V3, IRType.V4),
     "clamp": (IRType.F32, IRType.V2, IRType.V3, IRType.V4),
 }
 
 GLM_TOOLS = {
     "mix": (
-        (IRType.V2, IRType.V3, IRType.V4),  # input types x
-        (IRType.V2, IRType.V3, IRType.V4),  # input types y
-        (IRType.F32),  # input type a
+        (IRType.F32, IRType.V2, IRType.V3, IRType.V4),  # input types x
+        (IRType.F32, IRType.V2, IRType.V3, IRType.V4),  # input types y
+        (IRType.F32,),  # input type a
     ),
     "mix_vec": (
         (IRType.V2, IRType.V3, IRType.V4),
@@ -151,6 +160,61 @@ class CompileError(Exception):
     def __init__(self, node, *args):
         super().__init__(*args)
         self.node = node
+
+
+def int_float_hint(left: IRType, right: IRType) -> str:
+    """End of a type mismatch message when an int meets a float or a vector."""
+    if left == right or IRType.I32 not in (left, right) or IRType.BOOL in (left, right):
+        return ""
+    return (
+        " (int and float do not mix: convert with float(i) or int(x), "
+        "and write 1.0, not 1, for a float)"
+    )
+
+
+def min_max_result_type(node: ast.AST, name: str, arg_types: List[IRType]) -> IRType:
+    if len(arg_types) != 2:
+        raise CompileError(
+            node, f"{name} expects 2 arguments (a, b), got {len(arg_types)}"
+        )
+    a_ty, b_ty = arg_types
+    if a_ty != b_ty:
+        raise CompileError(
+            node, f"{name} arguments must have the same type, got {a_ty} and {b_ty}"
+        )
+    if a_ty not in NATIVE_UNI_OPS_TYPE[name]:
+        raise CompileError(
+            node, f"{name} expects float or vector arguments, got {a_ty}"
+        )
+    return a_ty
+
+
+def mix_result_type(node: ast.AST, arg_types: List[IRType]) -> IRType:
+    if len(arg_types) != 3:
+        raise CompileError(
+            node, f"mix expects 3 arguments (a, b, t), got {len(arg_types)}"
+        )
+    a_ty, b_ty, t_ty = arg_types
+    if a_ty != b_ty:
+        raise CompileError(
+            node,
+            f"mix expects a and b of the same type, got {a_ty} and {b_ty}",
+        )
+    if a_ty not in GLM_TOOLS["mix"][0]:
+        raise CompileError(node, f"mix expects float or vector arguments, got {a_ty}")
+    if t_ty != IRType.F32:
+        raise CompileError(node, f"mix expects a float as third argument, got {t_ty}")
+    return a_ty
+
+
+def conversion_result_type(node: ast.AST, name: str, arg_types: List[IRType]) -> IRType:
+    if len(arg_types) != 1:
+        raise CompileError(node, f"{name} expects 1 argument, got {len(arg_types)}")
+    if arg_types[0] not in (IRType.F32, IRType.I32):
+        raise CompileError(
+            node, f"{name} expects a float or an int, got {arg_types[0]}"
+        )
+    return CONVERSIONS[name][0]
 
 
 class TTSLCompilerContext:
@@ -583,35 +647,8 @@ class TTSLCompilerContext:
                         comment=f"length r{v_reg.id} -> r{result_reg.id} (f32)",
                     )
                     return result_reg
-                elif func.id == "max":
-                    if len(args) != 2:
-                        raise CompileError(
-                            node,
-                            f"max expects 2 arguments (a, b), got {len(args)}",
-                        )
-                    a_ty = self.type_of(args[0])
-                    b_ty = self.type_of(args[1])
-                    if a_ty != b_ty:
-                        raise CompileError(
-                            node,
-                            f"max arguments must have the same type, got {a_ty} and {b_ty}",
-                        )
-                    if a_ty not in (IRType.F32, IRType.V2, IRType.V3, IRType.V4):
-                        raise CompileError(
-                            node,
-                            f"max expects float or vector arguments, got {a_ty}",
-                        )
-                    a_reg = self.compile_expr(args[0], a_ty)
-                    b_reg = self.compile_expr(args[1], b_ty)
-                    result_reg = self.alloc_temp_for_type(a_ty)
-                    self.emit_2(
-                        OpCodes.MAX,
-                        a_reg,
-                        b_reg,
-                        result_reg,
-                        comment=f"max r{a_reg.id}, r{b_reg.id} -> r{result_reg.id}",
-                    )
-                    return result_reg
+                elif func.id in MIN_MAX_OPCODES:
+                    return self.compile_min_max(node, func.id, args)
                 elif func.id == "clamp":
                     if len(args) != 3:
                         raise CompileError(
@@ -680,26 +717,21 @@ class TTSLCompilerContext:
                         ),
                     )
                     return result_reg
-                elif func.id == "int":
-                    # int(x): float to int, toward zero (as in Python); an int is kept.
-                    if len(args) != 1:
-                        raise CompileError(
-                            node, f"int expects 1 argument, got {len(args)}"
-                        )
-                    arg_ty = self.type_of(args[0])
-                    if arg_ty == IRType.I32:
-                        return self.compile_expr(args[0], IRType.I32)
-                    if arg_ty != IRType.F32:
-                        raise CompileError(
-                            node, f"int expects a float or an int, got {arg_ty}"
-                        )
-                    arg_reg = self.compile_expr(args[0], IRType.F32)
-                    result_reg = self.alloc_temp_for_type(IRType.I32)
+                elif func.id in CONVERSIONS:
+                    # int(x) goes toward zero, as in Python. A value that already has
+                    # the requested type is kept.
+                    target_ty, opcode = CONVERSIONS[func.id]
+                    arg_types = [self.type_of(arg) for arg in args]
+                    conversion_result_type(node, func.id, arg_types)
+                    arg_reg = self.compile_expr(args[0], arg_types[0])
+                    if arg_types[0] == target_ty:
+                        return arg_reg
+                    result_reg = self.alloc_temp_for_type(target_ty)
                     self.emit_1(
-                        OpCodes.TO_INT,
+                        opcode,
                         arg_reg,
                         result_reg,
-                        comment=f"int r{arg_reg.id} -> r{result_reg.id}",
+                        comment=f"{func.id} r{arg_reg.id} -> r{result_reg.id}",
                     )
                     return result_reg
                 elif func.id in LIGHT_ACCESSORS:
@@ -764,30 +796,8 @@ class TTSLCompilerContext:
                                 comment=f"glm.length r{v_reg.id} -> r{result_reg.id} (f32)",
                             )
                             return result_reg
-                        elif func_name == "max":
-                            if len(args) != 2:
-                                raise CompileError(
-                                    node,
-                                    f"glm.max expects 2 arguments (a, b), got {len(args)}",
-                                )
-                            a_ty = self.type_of(args[0])
-                            b_ty = self.type_of(args[1])
-                            if a_ty != b_ty:
-                                raise CompileError(
-                                    node,
-                                    f"glm.max arguments must have the same type, got {a_ty} and {b_ty}",
-                                )
-                            a_reg = self.compile_expr(args[0], a_ty)
-                            b_reg = self.compile_expr(args[1], b_ty)
-                            result_reg = self.alloc_temp_for_type(a_ty)
-                            self.emit_2(
-                                OpCodes.MAX,
-                                a_reg,
-                                b_reg,
-                                result_reg,
-                                comment=f"glm.max r{a_reg.id}, r{b_reg.id} -> r{result_reg.id}",
-                            )
-                            return result_reg
+                        elif func_name in MIN_MAX_OPCODES:
+                            return self.compile_min_max(node, func_name, args)
                         elif func_name == "clamp":
                             if len(args) != 3:
                                 raise CompileError(
@@ -903,7 +913,9 @@ class TTSLCompilerContext:
 
             if left_type != right_type:
                 raise CompileError(
-                    node, f"Type mismatch in comparison: {left_type} vs {right_type}"
+                    node,
+                    f"Type mismatch in comparison: {left_type} vs {right_type}"
+                    + int_float_hint(left_type, right_type),
                 )
 
             result_reg = self.alloc_temp_for_type(IRType.BOOL)
@@ -924,6 +936,17 @@ class TTSLCompilerContext:
                 # a <= b  <=>  b >= a
                 opcode = OpCodes.CMP_GTE
                 self.emit_2(opcode, right_reg, left_reg, result_reg)
+                return result_reg
+            elif left_type == IRType.I32 and isinstance(
+                node.ops[0], (ast.Eq, ast.NotEq)
+            ):
+                # Only for int: an exact test on floats is rarely what is wanted.
+                opcode = (
+                    OpCodes.CMP_EQ
+                    if isinstance(node.ops[0], ast.Eq)
+                    else OpCodes.CMP_NE
+                )
+                self.emit_2(opcode, left_reg, right_reg, result_reg)
                 return result_reg
             else:
                 raise NotImplementedError(
@@ -991,6 +1014,20 @@ class TTSLCompilerContext:
             )
         return result_reg
 
+    def compile_min_max(self, node: ast.Call, name: str, args: list[ast.expr]) -> Temp:
+        ty = min_max_result_type(node, name, [self.type_of(arg) for arg in args])
+        a_reg = self.compile_expr(args[0], ty)
+        b_reg = self.compile_expr(args[1], ty)
+        result_reg = self.alloc_temp_for_type(ty)
+        self.emit_2(
+            MIN_MAX_OPCODES[name],
+            a_reg,
+            b_reg,
+            result_reg,
+            comment=f"{name} r{a_reg.id}, r{b_reg.id} -> r{result_reg.id}",
+        )
+        return result_reg
+
     def compile_glm_tool_call(
         self, node: ast.Call, func_attr: str, args: list[ast.expr]
     ) -> Temp:
@@ -1001,30 +1038,13 @@ class TTSLCompilerContext:
                 f"Function 'glm.{func_attr}' expects {len(tool_signatures)} arguments, got {len(args)}",
             )
         if func_attr == "mix":
-            # glm.mix(x: vecN, y: vecN, a: f32) -> vecN
-            x_type = self.type_of(args[0])
-            y_type = self.type_of(args[1])
-            a_type = self.type_of(args[2])
-            if x_type != y_type:
-                raise CompileError(
-                    node,
-                    f"Function 'glm.{func_attr}' expects first two arguments of same type, got {x_type} and {y_type}",
-                )
-            if a_type != IRType.F32:
-                raise CompileError(
-                    node,
-                    f"Function 'glm.{func_attr}' expects third argument of type f32, got {a_type}",
-                )
-            if x_type not in tool_signatures[0]:
-                raise CompileError(
-                    node,
-                    f"Function 'glm.{func_attr}' does not support argument type {x_type}",
-                )
+            # mix(x: T, y: T, a: f32) -> T, with T = f32 or vecN
+            x_type = mix_result_type(node, [self.type_of(arg) for arg in args])
             x_reg = self.compile_expr(args[0], x_type)
-            y_reg = self.compile_expr(args[1], y_type)
+            y_reg = self.compile_expr(args[1], x_type)
             a_reg = self.compile_expr(args[2], IRType.F32)
             result_reg = self.alloc_temp_for_type(x_type)
-            comment = f"glm.{func_attr} r{x_reg.id}, r{y_reg.id}, r{a_reg.id} -> r{result_reg.id}"
+            comment = f"{func_attr} r{x_reg.id}, r{y_reg.id}, r{a_reg.id} -> r{result_reg.id}"
             self.emit(
                 OpCodes.MIX,
                 x_reg,
@@ -1226,23 +1246,24 @@ class TTSLCompilerContext:
             left_type = self.type_of(node.left)
             right_type = self.type_of(node.right)
             if isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+                vectors = (IRType.V2, IRType.V3, IRType.V4)
                 if left_type == right_type:
+                    if left_type == IRType.I32 and isinstance(node.op, ast.Div):
+                        raise CompileError(
+                            node,
+                            "Division of two int is not supported; "
+                            "write int(float(a) / float(b))",
+                        )
                     return left_type
-                elif left_type in (IRType.F32, IRType.I32) and right_type in (
-                    IRType.V2,
-                    IRType.V3,
-                    IRType.V4,
-                ):
+                elif left_type == IRType.F32 and right_type in vectors:
                     return right_type
-                elif right_type in (IRType.F32, IRType.I32) and left_type in (
-                    IRType.V2,
-                    IRType.V3,
-                    IRType.V4,
-                ):
+                elif right_type == IRType.F32 and left_type in vectors:
                     return left_type
                 else:
-                    raise RuntimeError(
+                    raise CompileError(
+                        node,
                         f"Type mismatch in binary operation: {left_type} vs {right_type}"
+                        + int_float_hint(left_type, right_type),
                     )
             else:
                 raise NotImplementedError(
@@ -1295,18 +1316,10 @@ class TTSLCompilerContext:
                         node,
                         "Cannot determine return type of length (need 1 vector argument)",
                     )
-                elif node.id == "max":
-                    if type_args is not None and len(type_args) == 2:
-                        if type_args[0] != type_args[1]:
-                            raise CompileError(
-                                node,
-                                f"max arguments must have the same type, got {type_args[0]} and {type_args[1]}",
-                            )
-                        return type_args[0]
-                    raise CompileError(
-                        node,
-                        "Cannot determine return type of max (need 2 same-type arguments)",
-                    )
+                elif node.id in MIN_MAX_OPCODES and type_args is not None:
+                    return min_max_result_type(node, node.id, type_args)
+                elif node.id == "mix" and type_args is not None:
+                    return mix_result_type(node, type_args)
                 elif node.id == "clamp":
                     if type_args is not None and len(type_args) == 3:
                         if not (type_args[0] == type_args[1] == type_args[2]):
@@ -1349,17 +1362,8 @@ class TTSLCompilerContext:
                         node,
                         "Cannot determine return type of tt_texture (need int, vec2 arguments)",
                     )
-                elif node.id == "int" and type_args is not None:
-                    if len(type_args) != 1:
-                        raise CompileError(
-                            node, f"int expects 1 argument, got {len(type_args)}"
-                        )
-                    if type_args[0] not in (IRType.F32, IRType.I32):
-                        raise CompileError(
-                            node,
-                            f"int expects a float or an int, got {type_args[0]}",
-                        )
-                    return IRType.I32
+                elif node.id in CONVERSIONS and type_args is not None:
+                    return conversion_result_type(node, node.id, type_args)
                 elif node.id in LIGHT_ACCESSORS:
                     argc, ret_ty, _opcode = LIGHT_ACCESSORS[node.id]
                     if type_args is None:
@@ -1436,18 +1440,10 @@ class TTSLCompilerContext:
                     node,
                     f"Function 'length' expects 1 vector argument, got {type_args}",
                 )
-            elif node.attr == "max":
-                if type_args is not None and len(type_args) == 2:
-                    if type_args[0] != type_args[1]:
-                        raise CompileError(
-                            node,
-                            f"max arguments must have the same type, got {type_args[0]} and {type_args[1]}",
-                        )
-                    return type_args[0]
-                raise CompileError(
-                    node,
-                    f"Function 'max' expects 2 same-type arguments, got {type_args}",
-                )
+            elif node.attr in MIN_MAX_OPCODES and type_args is not None:
+                return min_max_result_type(node, node.attr, type_args)
+            elif node.attr == "mix" and type_args is not None:
+                return mix_result_type(node, type_args)
             elif node.attr == "clamp":
                 if type_args is not None and len(type_args) == 3:
                     if not (type_args[0] == type_args[1] == type_args[2]):
@@ -1642,6 +1638,7 @@ def opcode_for_uniop(op_name: str, operand_type: IRType) -> OpCodes:
     elif operand_type in (IRType.F32, IRType.I32, IRType.V2, IRType.V3, IRType.V4):
         name_to_op = {
             "sin": OpCodes.SIN,
+            "cos": OpCodes.COS,
             "abs": OpCodes.ABS,
             "floor": OpCodes.FLOOR,
             "ceil": OpCodes.CEIL,

@@ -202,12 +202,10 @@ The compiler is strongly typed at IR level (`IRType`): `F32`, `I32`, `BOOL`, `V2
 [What you can write in TTSL](ttsl_authoring.md) is the reference for users.
 Implementation notes on the gaps:
 
-- `cos` fails at IR emit: `opcode_for_uniop` has no mapping for it, although
-  Cranelift can lower an SSA `cos`.
-- `glm.mix` can be lowered to `MIX_*` by `compile_glm_tool_call`, but `type_of`
-  does not handle the `mix` attribute.
 - `while` crashes in `compile_while`, which reads `Temp.index` (no such attribute).
-- `int` comparisons pass the Python front-end but fail Cranelift verification.
+- Local `bool` variables fail at bytecode emission: there is no `STORE_BOOL` form.
+- `abs`, `sin` and the other unary functions accept an `int` in `type_of`, but have
+  no `I32` form, so they fail at bytecode emission.
 - Assigning to a component (`v.x = ...`) is accepted but has no effect.
 
 When unsupported syntax is encountered, the compiler usually raises `CompileError` or `NotImplementedError`; the [error guide](ttsl_errors.md) lists the exceptions.

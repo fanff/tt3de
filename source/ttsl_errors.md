@@ -17,11 +17,10 @@ Errors appear in two places:
 |---|---|---|
 | `No free registers available for type ...` | The shader is too big | [Make it smaller](#shader-size) |
 | `'Temp' object has no attribute 'index'` | A `while` loop | [Repeat the lines from Python](#loops) |
-| `No matching form found for instruction: ... STORE ... I32` (or `BOOL`) | A local `int` or `bool` variable | Use a `float`, or a uniform directly |
+| `No matching form found for instruction: ... STORE ... BOOL` | A local `bool` variable | Put the test in the `if`, or use a uniform directly |
 | `No matching form found for instruction: ... MUL` / `DIV` ... `V3` | Multiplying or dividing two vectors | Work on each component |
 | `No matching form found for instruction: ... ADD ... V3` | Adding a float to a vector | `v + vec3(x, x, x)` |
-| `No matching form found for instruction: ... ADD ... I32` | Arithmetic on `int` | Use a `float` uniform |
-| `TTSL JIT: ... Verifier errors` | Comparing `int` values, for example `tt_PrimitiveID < 5` | Compare floats |
+| `No matching form found for instruction: ... ABS ... I32` (or `SIN`, `FLOOR`, ...) | A math function on an `int` | Convert first: `abs(float(i))` |
 | `AssertionError` with no message | A chained comparison, `0.0 < x < 1.0` | `x > 0.0 and x < 1.0` |
 | `Block ... has no terminator` | A path that ends without `return` | Finish the function with a `return` |
 | `Could not find function node in AST` | The name given to `all_passes_compilation` is not the name of the function | Make them match |
@@ -36,26 +35,29 @@ Errors appear in two places:
 | `<class 'ast.FunctionDef'>` | A function inside the shader |
 | `<class 'ast.Expr'>` | A docstring; use a `#` comment |
 | `<class 'ast.Pass'>` | `pass` |
-| `Cannot determine type of node: Attribute(... attr='mix' ...)` | A `glm.` function that is not available, such as `glm.mix`, `glm.min` or `glm.abs` |
+| `Cannot determine type of node: Attribute(... attr='mix' ...)` | A `glm.` function that is not available, such as `glm.tan`, `glm.sqrt` or `glm.abs` |
 | `Cannot determine type of node: Attribute(... attr='xy' ...)` | A swizzle; only `.x` `.y` `.z` `.w` work |
 | `Cannot determine type of node: IfExp(...)` | `a if test else b` |
 | `Cannot determine type of node: Tuple(...)` | `a, b = x, y` |
-| `Unsupported unary operation: cos` | `cos`; use `sin(x + 1.5707964)` |
 | `Unsupported unary operation Not()` | `not`; reverse the comparison |
-| `Unsupported comparison operator Eq()` / `NotEq()` | `==` / `!=`; test a range |
+| `Unsupported comparison operator Eq()` / `NotEq()` | `==` / `!=` on floats; test a range. They work between two `int` |
 | `Unsupported binary operation Mod()` / `Pow()` | `%` / `**`; use `mod(x, y)` / `x * x` |
-| `Unsupported function call 'float'` | This conversion does not exist; only `int(x)` does |
-| `int expects a float or an int, got ...` | `int(v)` on a vector; give one component |
+| `Division of two int is not supported` | `i / 2`; write `int(float(i) / 2.0)` |
+| `int expects a float or an int, got ...` (also `float`) | `int(v)` on a vector; give one component |
 
 ## Names and types
 
 | Message | Cause |
 |---|---|
 | `Unknown variable 'tt_Time'` (or your own uniform) | Missing from `globals_dict`: pass `{"tt_Time": float}` |
-| `Unknown variable 'min'` (or `mix`, `sqrt`, `pow`, ...) | The function does not exist; see the [replacements](ttsl_authoring.md) |
-| `Type mismatch in binary operation: ... F32 vs ... I32` | `x + 1` instead of `x + 1.0` |
+| `Unknown variable 'sqrt'` (or `tan`, `pow`, ...) | The function does not exist; see the [replacements](ttsl_authoring.md) |
+| `Type mismatch in binary operation: ... F32 vs ... I32` | `x + 1` instead of `x + 1.0`, or a float with an `int` variable: convert with `float(i)` |
+| `Type mismatch in comparison: ... I32 vs ... F32` | `i < 0.5`; write `float(i) < 0.5` or `i < 1` |
 | `Type mismatch for variable ...` | A variable cannot change type |
-| `max arguments must have the same type` (also `mod`, `clamp`) | Mixed vector and float: `max(v, vec3(0.0, 0.0, 0.0))` |
+| `max arguments must have the same type` (also `min`, `mod`, `clamp`) | Mixed vector and float: `max(v, vec3(0.0, 0.0, 0.0))` |
+| `max expects float or vector arguments` (also `min`, `mix`) | Called on `int`; use an `if`, or convert with `float(i)` |
+| `mix expects a and b of the same type` | `mix(v, 0.0, t)`; write `mix(v, vec3(0.0, 0.0, 0.0), t)` |
+| `mix expects a float as third argument` | `t` is a vector or an `int` |
 | `Function 'glm.vec4' expects 4 arguments` | `vec4(rgb, 1.0)`; pass each component |
 | `Function 'glm.vec3' expects f32 arguments` | `vec3(1, 0, 0)`; write `vec3(1.0, 0.0, 0.0)` |
 | `If condition must be of type BOOL` | `if x:`; write `if x > 0.0:` |

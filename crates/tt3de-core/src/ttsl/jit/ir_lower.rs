@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::condcodes::FloatCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::immediates::Ieee32;
 use cranelift_codegen::ir::{types, Block, InstBuilder, StackSlotData, StackSlotKind, Type, Value};
 use cranelift_frontend::{FunctionBuilder, Variable};
@@ -421,6 +421,10 @@ impl IrLowerCx<'_, '_> {
                 let f = self.libcalls.mod_f32;
                 self.call_f32_lanes(instr, f, 2)
             }
+            "min" => {
+                let f = self.libcalls.min_f32;
+                self.call_f32_lanes(instr, f, 2)
+            }
             "max" => {
                 let f = self.libcalls.max_f32;
                 self.call_f32_lanes(instr, f, 2)
@@ -429,8 +433,15 @@ impl IrLowerCx<'_, '_> {
                 let f = self.libcalls.clamp_f32;
                 self.call_f32_lanes(instr, f, 3)
             }
-            "cmp_gt" => self.cmp(instr, FloatCC::GreaterThan),
-            "cmp_gte" => self.cmp(instr, FloatCC::GreaterThanOrEqual),
+            "mix" => self.mix(instr),
+            "cmp_gt" => self.cmp(instr, FloatCC::GreaterThan, IntCC::SignedGreaterThan),
+            "cmp_gte" => self.cmp(
+                instr,
+                FloatCC::GreaterThanOrEqual,
+                IntCC::SignedGreaterThanOrEqual,
+            ),
+            "cmp_eq" => self.cmp(instr, FloatCC::Equal, IntCC::Equal),
+            "cmp_ne" => self.cmp(instr, FloatCC::NotEqual, IntCC::NotEqual),
             "dot" => self.dot(instr),
             "length" => self.length(instr),
             "normalize" => self.normalize(instr),
@@ -440,6 +451,7 @@ impl IrLowerCx<'_, '_> {
             "read_axis_w" => self.read_axis(instr, 3),
             "store_vec_from_scalar" => self.store_vec_from_scalar(instr),
             "to_int" => self.to_int(instr),
+            "to_float" => self.to_float(instr),
             "tt_texture" => self.tt_texture(instr),
             "tt_lightCount" => self.tt_light_count(instr),
             "tt_lightType" => {
@@ -501,10 +513,14 @@ impl IrLowerCx<'_, '_> {
 
     fn uni_neg(&mut self, instr: &SsaInstr) -> Result<bool, JitError> {
         let dst = dst_of(instr)?;
+        let ty = self.temp(dst)?.ty;
         let src = self.use_temp(src1(instr)?)?;
         let mut out = Vec::new();
         for v in src {
-            out.push(self.builder.ins().fneg(v));
+            out.push(match ty {
+                IrTy::I32 => self.builder.ins().ineg(v),
+                _ => self.builder.ins().fneg(v),
+            });
         }
         self.def_temp(dst, &out)?;
         Ok(false)
@@ -549,11 +565,37 @@ impl IrLowerCx<'_, '_> {
         Ok(false)
     }
 
-    fn cmp(&mut self, instr: &SsaInstr, cc: FloatCC) -> Result<bool, JitError> {
+    /// ``mix(a, b, t)`` = ``a + (b - a) * t`` on each lane; ``t`` is a scalar.
+    fn mix(&mut self, instr: &SsaInstr) -> Result<bool, JitError> {
         let dst = dst_of(instr)?;
+        let width = self.temp(dst)?.ty.width();
+        let a = broadcast(self.use_temp(src_at(instr, 0)?)?, width)?;
+        let b = broadcast(self.use_temp(src_at(instr, 1)?)?, width)?;
+        let t = scalar(self.use_temp(src_at(instr, 2)?)?)?;
+        let mut out = Vec::with_capacity(width);
+        for (x, y) in a.into_iter().zip(b) {
+            let delta = self.builder.ins().fsub(y, x);
+            let step = self.builder.ins().fmul(delta, t);
+            out.push(self.builder.ins().fadd(x, step));
+        }
+        self.def_temp(dst, &out)?;
+        Ok(false)
+    }
+
+    fn cmp(
+        &mut self,
+        instr: &SsaInstr,
+        float_cc: FloatCC,
+        int_cc: IntCC,
+    ) -> Result<bool, JitError> {
+        let dst = dst_of(instr)?;
+        let ty = self.temp(src_at(instr, 0)?)?.ty;
         let x = scalar(self.use_temp(src_at(instr, 0)?)?)?;
         let y = scalar(self.use_temp(src_at(instr, 1)?)?)?;
-        let r = self.builder.ins().fcmp(cc, x, y);
+        let r = match ty {
+            IrTy::I32 => self.builder.ins().icmp(int_cc, x, y),
+            _ => self.builder.ins().fcmp(float_cc, x, y),
+        };
         self.def_temp(dst, &[r])?;
         Ok(false)
     }
@@ -683,6 +725,15 @@ impl IrLowerCx<'_, '_> {
         let dst = dst_of(instr)?;
         let x = scalar(self.use_temp(src1(instr)?)?)?;
         let val = self.builder.ins().fcvt_to_sint_sat(types::I32, x);
+        self.def_temp(dst, &[val])?;
+        Ok(false)
+    }
+
+    /// ``float(i)``: signed int to the nearest float.
+    fn to_float(&mut self, instr: &SsaInstr) -> Result<bool, JitError> {
+        let dst = dst_of(instr)?;
+        let i = scalar(self.use_temp(src1(instr)?)?)?;
+        let val = self.builder.ins().fcvt_from_sint(types::F32, i);
         self.def_temp(dst, &[val])?;
         Ok(false)
     }

@@ -12,6 +12,7 @@ pub(super) const FLOOR_F32: &str = "ttsl_jit_floor_f32";
 pub(super) const CEIL_F32: &str = "ttsl_jit_ceil_f32";
 pub(super) const FRACT_F32: &str = "ttsl_jit_fract_f32";
 pub(super) const MOD_F32: &str = "ttsl_jit_mod_f32";
+pub(super) const MIN_F32: &str = "ttsl_jit_min_f32";
 pub(super) const MAX_F32: &str = "ttsl_jit_max_f32";
 pub(super) const CLAMP_F32: &str = "ttsl_jit_clamp_f32";
 pub(super) const LENGTH_V2: &str = "ttsl_jit_length_v2";
@@ -30,6 +31,7 @@ pub struct Libcalls {
     pub ceil_f32: FuncRef,
     pub fract_f32: FuncRef,
     pub mod_f32: FuncRef,
+    pub min_f32: FuncRef,
     pub max_f32: FuncRef,
     pub clamp_f32: FuncRef,
     pub length_v2: FuncRef,
@@ -65,6 +67,10 @@ pub extern "C" fn ttsl_jit_fract_f32(x: f32) -> f32 {
 /// GLSL `mod(x, y) = x - y * floor(x / y)`.
 pub extern "C" fn ttsl_jit_mod_f32(x: f32, y: f32) -> f32 {
     x - y * (x / y).floor()
+}
+
+pub extern "C" fn ttsl_jit_min_f32(a: f32, b: f32) -> f32 {
+    a.min(b)
 }
 
 pub extern "C" fn ttsl_jit_max_f32(a: f32, b: f32) -> f32 {
@@ -180,6 +186,7 @@ pub fn register_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol(CEIL_F32, ttsl_jit_ceil_f32 as *const u8);
     jit_builder.symbol(FRACT_F32, ttsl_jit_fract_f32 as *const u8);
     jit_builder.symbol(MOD_F32, ttsl_jit_mod_f32 as *const u8);
+    jit_builder.symbol(MIN_F32, ttsl_jit_min_f32 as *const u8);
     jit_builder.symbol(MAX_F32, ttsl_jit_max_f32 as *const u8);
     jit_builder.symbol(CLAMP_F32, ttsl_jit_clamp_f32 as *const u8);
     jit_builder.symbol(LENGTH_V2, ttsl_jit_length_v2 as *const u8);
@@ -218,6 +225,7 @@ pub fn declare(
     max_sig.params.push(AbiParam::new(types::F32));
     max_sig.params.push(AbiParam::new(types::F32));
     max_sig.returns.push(AbiParam::new(types::F32));
+    let min_id = module.declare_function(MIN_F32, Linkage::Import, &max_sig)?;
     let max_id = module.declare_function(MAX_F32, Linkage::Import, &max_sig)?;
 
     let mut clamp_sig = module.make_signature();
@@ -269,6 +277,7 @@ pub fn declare(
         ceil_f32: module.declare_func_in_func(ceil_id, func),
         fract_f32: module.declare_func_in_func(fract_id, func),
         mod_f32: module.declare_func_in_func(mod_id, func),
+        min_f32: module.declare_func_in_func(min_id, func),
         max_f32: module.declare_func_in_func(max_id, func),
         clamp_f32: module.declare_func_in_func(clamp_id, func),
         length_v2: module.declare_func_in_func(length_id, func),

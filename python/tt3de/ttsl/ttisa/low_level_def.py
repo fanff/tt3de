@@ -950,6 +950,44 @@ def generate_to_int_form() -> Form:
     )
 
 
+def _jit_only_form(name: str, output: IRType, inputs: List[IRType]) -> Form:
+    """Form of an operation that only Cranelift executes (``ir_lower.rs``)."""
+    return Form(
+        {
+            "name": name,
+            "type": output,
+            "input_types": inputs,
+            "rust_match_code": f"""
+            {name} => {{
+                // Lowered by Cranelift
+                None
+            }}
+            """,
+        }
+    )
+
+
+def generate_min_forms() -> List[Form]:
+    """Component-wise minimum: T = min(T, T)."""
+    return [
+        _jit_only_form(f"MIN_{ty.name}", ty, [ty, ty]) for ty in ALL_NUMERIC_TYPES
+    ]
+
+
+def generate_int_forms() -> List[Form]:
+    """Operations on ``int`` values missing from the older groups."""
+    i32 = IRType.I32
+    return [
+        _jit_only_form("TO_FLOAT", IRType.F32, [i32]),
+        _jit_only_form("STORE_I32", i32, [i32]),
+        _jit_only_form("ADD_I32", i32, [i32, i32]),
+        _jit_only_form("SUB_I32", i32, [i32, i32]),
+        _jit_only_form("NEG_I32", i32, [i32]),
+        _jit_only_form("CMP_EQ_I32", IRType.BOOL, [i32, i32]),
+        _jit_only_form("CMP_NE_I32", IRType.BOOL, [i32, i32]),
+    ]
+
+
 def generate_tt_texture_form() -> Form:
     """Filtered 2D texture sample: vec4 = tt_texture(tex_index i32, uv vec2)."""
     return Form(
@@ -1044,6 +1082,12 @@ def generate_all_forms() -> List[CategoryGroup]:
         CategoryGroup("Return", [generate_return_form()]),
         # Added after the older groups so that their opcode numbers do not change.
         CategoryGroup("Conversion", [generate_to_int_form()]),
+        CategoryGroup("Min", generate_min_forms()),
+        CategoryGroup(
+            "Mix (float)",
+            [_jit_only_form("MIX_F32", IRType.F32, [IRType.F32] * 3)],
+        ),
+        CategoryGroup("Int", generate_int_forms()),
     ]
 
     index = 0
