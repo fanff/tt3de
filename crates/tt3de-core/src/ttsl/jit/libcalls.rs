@@ -232,7 +232,9 @@ pub unsafe extern "C" fn ttsl_jit_previous_color(
     };
     for (lane, channel) in [color.r, color.g, color.b, color.a].into_iter().enumerate() {
         unsafe {
-            *out_v4.add(lane) = channel as f32 / 255.0;
+            // b / 256 is the exact inverse of the store, floor(x * 256): a color that was
+            // read is stored back unchanged, and any factor below 1 fades it to 0.
+            *out_v4.add(lane) = channel as f32 / 256.0;
         }
     }
 }

@@ -1311,6 +1311,24 @@ class TTSLCompilerContext:
                         f"If boolean condition operands must be bool, got {value_type}",
                     )
 
+            if isinstance(node.test.op, ast.And) and any(
+                isinstance(value, ast.BoolOp) for value in values
+            ):
+                # `if a and (b or c): X else: Y`: one nested `if` per operand.
+                body = node.body
+                for value in reversed(values[1:]):
+                    body = [
+                        ast.copy_location(
+                            ast.If(test=value, body=body, orelse=node.orelse), node
+                        )
+                    ]
+                self.compile_if(
+                    ast.copy_location(
+                        ast.If(test=values[0], body=body, orelse=node.orelse), node
+                    )
+                )
+                return
+
             if isinstance(node.test.op, ast.And):
                 jmp_false_positions: list[int] = []
                 for idx, value in enumerate(values):
@@ -1343,54 +1361,20 @@ class TTSLCompilerContext:
                 return
 
             if isinstance(node.test.op, ast.Or):
-                jmp_true_to_then_positions: list[int] = []
-                for value in values[:-1]:
-                    cond_reg = self.compile_expr(value, IRType.BOOL)
-                    jmp_next_pos = self.emit_2(
-                        OpCodes.JMP_IF_FALSE,
-                        cond_reg,
-                        None,
-                        None,
-                        comment=f"if-or evaluate next on false r{cond_reg.id}",
-                    )
-                    self.emit_label()
-                    jmp_true_to_then_positions.append(
-                        self.emit_2(
-                            OpCodes.JMP,
-                            None,
-                            None,
-                            None,
-                            comment="if-or short-circuit true",
+                # `if a or b: X else: Y` is compiled as `if a: X else: (if b: X else: Y)`.
+                # Each test then has one plain branch, which the SSA pass merges correctly.
+                orelse = node.orelse
+                for value in reversed(values[1:]):
+                    orelse = [
+                        ast.copy_location(
+                            ast.If(test=value, body=node.body, orelse=orelse), node
                         )
+                    ]
+                self.compile_if(
+                    ast.copy_location(
+                        ast.If(test=values[0], body=node.body, orelse=orelse), node
                     )
-                    self.emit_label()
-                    next_pos = self.code.instructions_count()
-                    self.code.patch_target(jmp_next_pos, next_pos)
-
-                last_reg = self.compile_expr(values[-1], IRType.BOOL)
-                jmp_false_pos = self.emit_2(
-                    OpCodes.JMP_IF_FALSE,
-                    last_reg,
-                    None,
-                    None,
-                    comment=f"if-or last operand false on r{last_reg.id}",
                 )
-
-                then_start = self.code.instructions_count()
-                self.compile_block(node.body)
-                for jmp_true_pos in jmp_true_to_then_positions:
-                    self.code.patch_target(jmp_true_pos, then_start)
-
-                jmp_end_pos: Optional[int] = None
-                if not always_returns(node.body):
-                    jmp_end_pos = self.emit_2(OpCodes.JMP, None, None, None)
-
-                else_start = self.code.instructions_count()
-                self.compile_block(node.orelse)
-                self.code.patch_target(jmp_false_pos, else_start)
-                if jmp_end_pos is not None:
-                    end_pos = self.code.instructions_count()
-                    self.code.patch_target(jmp_end_pos, end_pos)
                 return
 
             raise CompileError(

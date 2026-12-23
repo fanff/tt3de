@@ -62,7 +62,7 @@ with a dot: `1.0`, not `1`.
 | `-x`, `-v` | |
 | `>` `>=` `<` `<=` | On two `float` or two `int` |
 | `==` `!=` | On two `int` only |
-| `and` | Between comparisons |
+| `and`, `or` | Between comparisons, in an `if` test. Parentheses mix them: `if a > 0.5 and (b > 0.5 or c > 0.5):` |
 | `v.x` `v.y` `v.z` `v.w` | Reading only |
 | `u_points[i]` | Reading one element of a [uniform array](#uniform-arrays) |
 | `vec3(x, y, z)`, `glm.vec3(x, y, z)` | One `float` per component; same for `vec2`, `vec4` |
@@ -75,7 +75,6 @@ with a dot: `1.0`, not `1`.
 | `v.xy`, `v.r` | `vec2(v.x, v.y)`, `v.x` |
 | `==`, `!=` on `float` | A range: `if x > 2.5 and x < 3.5:` |
 | `not (x > 1.0)` | `if x <= 1.0:` |
-| `if a > 0.5 or b > 0.5:` | Two `if` blocks, one per test. `or` compiles but gives a wrong result: see [Known issues](#known-issues) |
 | `0.0 < x < 1.0` | `x > 0.0 and x < 1.0` |
 | `x % y`, `x ** 2.0` | `mod(x, y)`, `x * x` |
 
