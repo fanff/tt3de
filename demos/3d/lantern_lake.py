@@ -221,8 +221,7 @@ class LanternLake(TT3DViewStandAlone):
 
     def before_render_step(self) -> None:
         # Smooth gradients: the default 4 bits per channel shows color bands. Done
-        # every frame as a resize replaces the buffer; it also resets the color
-        # cache, which would otherwise keep growing at this depth.
+        # every frame as a resize replaces the buffer.
         self.rc.drawing_buffer.set_bit_size_front(7, 7, 7)
         self.rc.drawing_buffer.set_bit_size_back(7, 7, 7)
         for shader_id in self.shader_ids:

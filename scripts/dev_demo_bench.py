@@ -91,7 +91,7 @@ PHASE_HINTS = {
     "transparent area or simplify its shader",
     "render_other": "camera matrices and light update",
     "to_textual": "canvas to Textual strips: scales with the view size and with the "
-    "number of distinct colors on screen (a higher set_bit_size depth costs more)",
+    "number of color changes along the rows (a higher set_bit_size depth makes more)",
 }
 
 
@@ -329,7 +329,8 @@ def drive_frames(
         t4 = now()
         view.post_render_step()
         t5 = now()
-        rc.to_textual_2(region)
+        # As on a truecolor terminal (the headless console only reports 16 colours).
+        rc.to_textual_2(region, prerender=True)
         t6 = now()
         view.frame_idx += 1
 

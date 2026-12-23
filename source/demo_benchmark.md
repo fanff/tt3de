@@ -83,8 +83,10 @@ The report ends with:
 
 As a rule of thumb, `primitives` grows with the triangle count, `raster_*` and
 `shade_*` grow with the covered cells, and `clear` and `to_textual` grow with
-the view size. `to_textual` also grows with the number of distinct colors on
-screen, so a higher `set_bit_size` color depth costs more. The transparent
+the view size. `to_textual` also grows with the number of color changes along
+the rows, and a higher `set_bit_size` color depth makes more of them. It is
+measured as on a truecolor terminal, where each row is handed to Textual already
+rendered. The transparent
 shading pass runs on a single thread, unlike the opaque one.
 
 ## Limits
