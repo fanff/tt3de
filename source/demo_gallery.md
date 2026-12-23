@@ -63,6 +63,7 @@ a scene that already exists.
 | `3d/crystal_cave.py` | A dark cave of crystals lit by a wisp that follows the mouse; a click leaves a colored ember, the wheel changes the height, `c` clears | TTSL, `on_event` (mouse and keys), cursor unprojected to a 3D ray, `LightBuffer` lights moved at run time, specular highlight, spikes from `unitary_circle`, glyph points, half block | none |
 | `3d/fireworks.py` | Fireworks over a night skyline: a click sends a rocket to the cursor, `space` fires a salvo; each burst lights the towers and the water | TTSL, `on_event` (mouse and keys), cursor unprojected to a 3D ray, pools of glyph points, `set_material_id` at run time, one `LightBuffer` light per burst, hashed windows on cubes, half block | none |
 | `3d/cipher_cube.py` | A playable Rubik's cube with ASCII stickers: `u d l r f b` turn a face as you see it, drag orbits, `h` gives a hint, `x` solves it; three levels against the clock | Atlas texture of glyphs, one material for 26 pieces, `TT3DNode` as a common parent, turns animated then applied with integers, text texture read with `tt_texel`, mouse capture, attract mode | none |
+| `3d/deep_tank.py` | An ASCII aquarium with real depth where you take 12 photos: aim with the mouse, click to shoot, `f` feeds the fish, `l` lamp, `n` night, `a` album | Text sprites at one character per cell at any depth, meshes made of runs of characters so that fish show through the gaps, animation frames in an atlas chosen by a uniform, transparent pass, `tt_ViewPos` fading, `get_canvas_cell` / `set_canvas_cell` for the photos, glyph points, attract mode | none |
 | `3d/glyph_lens.py` | The spinning ASCII donut, and a lens that redraws it in another of six ASCII styles: spin it, sweep the lens and change styles to find a hidden word | TTSL glyph matcap (color and glyph read from one texture by surface normal), normals baked in a bilinear texture, `update_texture`, uniforms set every frame, `draw_text` HUD and lens outline, meshes from parametric surfaces, `BINDINGS` with a footer inside the view, attract mode, `on_event` (mouse and keys) | none |
 
 ## Tools
@@ -84,7 +85,8 @@ a scene that already exists.
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
 | Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `3d/glyph_lens.py` (from a texture) |
-| Text over the scene, a footer, a small game | `3d/glyph_lens.py`, `3d/cipher_cube.py`, `2d/dungeon_torch.py` |
+| Text over the scene, a footer, a small game | `3d/glyph_lens.py`, `3d/cipher_cube.py`, `3d/deep_tank.py`, `2d/dungeon_torch.py` |
+| Hand-drawn ASCII sprites in 3D | `3d/deep_tank.py` |
 | Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
 | Shadows computed in a shader, a map in a texture | `2d/dungeon_torch.py` |
 | Drawings typed as text | `2d/aquarium.py` |
