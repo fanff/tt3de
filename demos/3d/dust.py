@@ -119,7 +119,7 @@ def dust_surface(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:"""
 # double rendering, over a checkerboard of cells in single rendering.
 _SKY_HEAD = """
 def dust_sky(tt_FragPos: vec2) -> tuple[vec4, vec4, int]:
-    # column and row of the cell (the engine does not fill tt_FragCoord)
+    # column and row of the cell, the row counted from the bottom
     col: float = floor((tt_FragPos.x * 0.5 + 0.5) * tt_Resolution.x)
     row: float = floor((tt_FragPos.y * 0.5 + 0.5) * tt_Resolution.y)
     ray: vec3 = normalize(tt_ViewPos)

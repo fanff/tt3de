@@ -500,18 +500,30 @@ impl DrawingBufferPy {
     }
 }
 
-/// Finds the glyph index for the given character.
+fn glyph_index_or_error(glyph: char) -> PyResult<u8> {
+    find_glyph_index(glyph).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "{glyph:?} is not in the glyph table (see get_glyph_set())"
+        ))
+    })
+}
+
+/// Index of a character in the glyph table, from 0 to 255.
 ///
-/// # Arguments
-///
-/// * `input` - A single character for which the glyph index is to be found.
-///
-/// # Returns
-///
-/// The glyph index as an `i8`.
+/// Raises ``ValueError`` for a character the table does not have.
 #[pyfunction(text_signature = "(input)")]
-pub fn find_glyph_indices_py(input: char) -> i8 {
-    find_glyph_index(input)
+pub fn find_glyph_indices_py(input: char) -> PyResult<u8> {
+    glyph_index_or_error(input)
+}
+
+/// Indices in the glyph table of every character of ``text``, in order.
+///
+/// Raises ``ValueError`` for a character the table does not have.
+#[pyfunction(text_signature = "(text)")]
+pub fn glyph_indices(text: &str) -> PyResult<Vec<usize>> {
+    text.chars()
+        .map(|glyph| glyph_index_or_error(glyph).map(usize::from))
+        .collect()
 }
 
 #[pyfunction(text_signature = "(input)")]

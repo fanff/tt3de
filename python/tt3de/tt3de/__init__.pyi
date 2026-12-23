@@ -19,13 +19,31 @@ def get_glyph_set() -> str:
 
 def find_glyph_indices_py(input: str) -> int:
     """
-    Finds the glyph index for the given character.
+    Index of a character in the glyph table (see ``get_glyph_set``).
 
     Args:
-        input (str): A single character for which to find the glyph index.
+        input (str): A single character.
 
     Returns:
-        int: The glyph index.
+        int: The glyph index, from 0 to 255.
+
+    Raises:
+        ValueError: The glyph table does not have this character.
+    """
+    ...
+
+def glyph_indices(text: str) -> list[int]:
+    """
+    Indices in the glyph table of every character of ``text``, in order.
+
+    Args:
+        text (str): Any number of characters, for example a ramp ``" .:-=+*#%@"``.
+
+    Returns:
+        list[int]: One index from 0 to 255 per character.
+
+    Raises:
+        ValueError: The glyph table does not have one of the characters.
     """
     ...
 

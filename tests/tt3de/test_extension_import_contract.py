@@ -18,6 +18,7 @@ TOP_LEVEL_EXPORTS = (
     "apply_material_py_parallel",
     "find_glyph_indices_py",
     "get_glyph_set",
+    "glyph_indices",
     "materials",
     "toglyphmethod",
 )

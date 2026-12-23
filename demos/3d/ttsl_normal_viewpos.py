@@ -6,9 +6,7 @@ uses the same varyings but the **glyph** shader (``sphere_glyphs``) — a
 **diffuse-biased** scalar (``diff`` plus rim), contrast-stretched so mid-tones
 snap toward the ends of a 10-step ASCII density ramp `` .:-=+*#%@``
 (space = no shading, ``@`` = heaviest).
-Glyph uniforms are ``u_g0`` … ``u_g9``; all characters are ASCII so
-``find_glyph_indices_py`` ``i8`` stays valid (bullet ``•`` is index ``> 127``
-and would mis-encode). Background is flat ``u_albedo``; **front** (ink) color
+Glyph uniforms are ``u_g0`` … ``u_g9``. Background is flat ``u_albedo``; **front** (ink) color
 is ``u_albedo * ink_w`` with ``ink_w`` from ``shade`` (see
 ``demos/3d/ttsl_fog_glyph_shadows.py`` for glyph index returns).
 

@@ -41,6 +41,7 @@ fn tt3de(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     m.add_function(wrap_pyfunction!(drawbuffer::find_glyph_indices_py, m)?)?;
     m.add_function(wrap_pyfunction!(drawbuffer::get_glyph_set, m)?)?;
+    m.add_function(wrap_pyfunction!(drawbuffer::glyph_indices, m)?)?;
 
     let submodule = PyModule::new(m.py(), "materials")?;
     submodule.add_class::<MaterialPy>()?;

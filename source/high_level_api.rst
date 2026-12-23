@@ -831,7 +831,7 @@ color, and be drawn in the transparent pass, after the background:
             True,   # glyph: write the glyph
             (*rgb, 255),
             (0, 0, 0, 0),
-            find_glyph_indices_py(glyph) % 256,
+            find_glyph_indices_py(glyph),
             blend_mode="alpha_blend",
             glyph_policy="replace_from_shader",
         )
@@ -849,11 +849,9 @@ Three details:
   all.
 - Behind a ``▀`` half-block shader, the cell keeps its **lower** sample as
   background; the upper one is replaced by the glyph color.
-- ``find_glyph_indices_py`` returns a negative number for glyphs of the upper
-  half of the table (``"★"`` gives ``-39``, ``"•"`` gives ``-15``), and
-  ``add_static`` / ``StaticColorPy`` then raise ``OverflowError: out of range
-  integral type conversion attempted``. Wrap the index with ``% 256`` as above.
-  A result of ``-1`` means the glyph is not in the table: choose another one.
+- ``find_glyph_indices_py`` raises ``ValueError`` for a glyph that is not in
+  the table: choose another one. ``get_glyph_set()`` returns the whole table,
+  and ``glyph_indices(" .:-=+*#%@")`` looks up several glyphs at once.
 
 One point is one node: a few hundred of them need a larger
 ``transform_buffer_size`` (see `Buffer sizes`_). Working reference:
