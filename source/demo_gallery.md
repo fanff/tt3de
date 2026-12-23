@@ -35,6 +35,7 @@ a scene that already exists.
 | `2d/spirograph.py` | A spirograph drawing rosettes with its wheels turning: left / right change the lobes, up / down the pen, `space` clears, the wheel zooms | `TT2DLines`, `segment_uv` as data for the shader (progress, half cell), TTSL on lines, transparency, buffers rebuilt at run time, 2D zoom, `on_event` (keys and scroll) | none |
 | `2d/dune_caravan.py` | A camel caravan crossing a layered desert you travel through: arrows or drag move, the wheel zooms, `m` changes the scale mode, `t` the time of day | 2D camera position, zoom and scale modes, parallax layers in one TTSL shader, many uniforms set every frame with `set_shader_uniform`, transparency, distance-field texture made in code, half block, `on_event` (mouse and keys) | none |
 | `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water, with a finale every 20 seconds | TTSL, `TT2DPoints` scaled by their transform, `TT2DLines` trails, `TT2DPolygon` discs, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block, 7-bit color | none |
+| `2d/wind_map.py` | A wind map drawn with strokes that follow the flow: a whirl follows the mouse, a click pins it, the wheel changes its strength, `g` changes the stroke family, `space` holds the weather | TTSL, glyph read from a direction table (`tt_texel`, `int(x)`), `for` over a uniform array of twelve whirls set every frame, dashes made of noise averaged along the flow, table changed at run time through an `int` uniform, nodes added and removed at run time, `on_event` (mouse and keys) | none |
 
 ## 3D
 
@@ -75,22 +76,23 @@ a scene that already exists.
 | The least code that draws something | `2d/standalone.py`, `3d/triangle_test.py` |
 | A first TTSL shader | `2d/ttsl_square.py` |
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
-| Uniforms changed while the scene runs | `2d/clockwork.py`, `2d/dune_caravan.py` |
+| Uniforms changed while the scene runs | `2d/clockwork.py`, `2d/dune_caravan.py`, `2d/wind_map.py` (an array) |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
 | Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
-| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `3d/glyph_lens.py` (glyphs read from a texture) |
+| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `3d/glyph_lens.py` (from a texture) |
 | Text over the scene, a footer, a small game | `3d/glyph_lens.py` |
 | Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
 | Many moving nodes | `2d/murmuration.py` |
+| Nodes added and removed while the scene runs | `2d/wind_map.py` |
 | A node hierarchy in motion | `2d/clockwork.py` |
 | A complete 2D scene | `2d/fireworks.py`, `2d/dune_caravan.py`, `2d/murmuration.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
 | Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
 | Lighting a loaded, textured model | `3d/dust.py` |
-| Keyboard and mouse | `2d/mouse_pointer.py`, `2d/murmuration.py`, `2d/dune_caravan.py`, `3d/city_01.py`, `3d/crystal_cave.py`, `3d/fireworks.py` |
+| Keyboard and mouse | `2d/mouse_pointer.py`, `2d/murmuration.py`, `2d/dune_caravan.py`, `2d/wind_map.py`, `3d/city_01.py`, `3d/crystal_cave.py`, `3d/fireworks.py` |
 | The mouse acting on a 3D scene | `3d/crystal_cave.py` (cursor to a ray, then to the floor), `3d/fireworks.py` |
 | A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py`, `3d/neon_drive.py`, `3d/winter_night.py`, `3d/crystal_cave.py`, `3d/fireworks.py` |
 | Glyphs drawn over a shaded background | `3d/winter_night.py` (snowflakes), `3d/fireworks.py` (sparks) |
