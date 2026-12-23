@@ -21,7 +21,7 @@ Run:
     uv run python demos/3d/cube_snake.py
 
 Expected performance (``scripts/dev_demo_bench.py``, release build, Apple silicon):
-@PERF@
+median 0.69 ms and p99 1.05 ms per frame at 120x40, 1.20 ms and 1.70 ms at 200x56.
 The budget is a p99 of 2 ms at 120x40.
 """
 

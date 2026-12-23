@@ -75,6 +75,7 @@ a scene that already exists.
 | `3d/glyph_well.py` | A tube shooter: climbers, splitters and weavers come up a well of code, `left` / `right` or the mouse choose the lane, `space` or a held click fires, `x` is the superzapper, and a dive leads to the next wave | One tube and one shader that reads lane and depth from the UV, uniform array for the spikes, a ring of light driven by a uniform, pools of meshes and glyph points with `set_material_id`, field of view that opens in the dive, rules in a class without drawing, projection by hand for the mouse, attract mode played by an autopilot | none |
 | `3d/popup_book.py` | A paper pop-up book in five spreads: `right` / `left` or a drag turn the page and the ASCII cut-outs unfold, `space` pulls the tab, `n` night, 12 hidden notes to click | Hinged cards made of runs of characters, one character per cell on every terminal size, a page of eight strips that bends, two textures on a two-sided page, shadows from an array uniform, pieces hidden under the page by the depth buffer, atlas texture, projection by hand for the clicks, attract mode | none |
 | `3d/glyph_lens.py` | The spinning ASCII donut, and a lens that redraws it in another of six ASCII styles: spin it, sweep the lens and change styles to find a hidden word | TTSL glyph matcap (color and glyph read from one texture by surface normal), normals baked in a bilinear texture, `update_texture`, uniforms set every frame, `draw_text` HUD and lens outline, meshes from parametric surfaces, `BINDINGS` with a footer inside the view, attract mode, `on_event` (mouse and keys) | none |
+| `3d/engraving.py` | Solid shapes drawn with a pen: an outline that follows the edges, also where a part passes in front of another, and hatching that goes round the volumes; `s` changes the style (ink, hatching, blueprint), `o` the shape, `[` and `]` the outline | TTSL, depth of each cell hidden in the back color and read back by its neighbors with `tt_previousBackAt`, stroke directions and tone ramp read with `tt_texel`, smooth normals from a texture, generated `TT3DPolygon` meshes, `tt_ViewPos`, a frame and a title with `draw_text`, `on_event` (drag, scroll, keys) | none |
 
 ## Tools
 
@@ -98,10 +99,10 @@ a scene that already exists.
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `2d/glyph_rain.py` (computed), `3d/glyph_lens.py` (from a texture), `2d/pipes.py` (from the neighbor cells), `2d/contour_island.py` (from the corners of the cell) |
 | Text over the scene, a footer, a small game | `3d/glyph_lens.py`, `3d/cipher_cube.py`, `3d/deep_tank.py`, `3d/popup_book.py`, `3d/glyph_well.py`, `3d/storm_keeper.py`, `3d/cube_snake.py`, `2d/dungeon_torch.py`, `2d/tide_tank.py` (text only) |
 | Hand-drawn ASCII sprites in 3D | `3d/deep_tank.py`, `3d/popup_book.py`, `3d/storm_keeper.py` |
-| Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
+| Smooth shading on a coarse mesh | `3d/glyph_lens.py` and `3d/engraving.py` (normals in a texture), `3d/ringed_planet.py` |
 | Shadows computed in a shader, a map in a texture | `2d/dungeon_torch.py` |
 | Data computed in Python for each frame, read by a shader | `2d/tide_tank.py` (a texture), `2d/wind_map.py` (a uniform array) |
-| State kept in the previous frame | `2d/wildfire.py` (glyphs and colors) |
+| State kept in the previous frame | `2d/wildfire.py` (glyphs and colors), `3d/engraving.py` (depth, for the outlines) |
 | Drawings or text stored in a texture | `2d/aquarium.py`, `2d/glyph_rain.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
