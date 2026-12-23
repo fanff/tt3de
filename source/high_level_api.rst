@@ -156,9 +156,11 @@ Author lights in **world space**; each frame ``render()`` transforms them to
 **view space** with the active 3D view matrix (OpenGL ``glLightfv`` convention).
 TTSL shaders then query slots with ``tt_lightCount``, ``tt_lightType``,
 ``tt_lightColor``, ``tt_lightDirection``, ``tt_lightPosition``, and
-``tt_lightAttenuation``. Direction is **toward** the light (positive
-``dot(N, L)`` means lit). Lighting is shader-only: StaticColor / texture
-materials are unchanged.
+``tt_lightAttenuation``. Direction is **toward** the light, so a surface is lit
+when ``dot(n, L)`` is positive, with ``n`` the **outward** normal. ``tt_Normal``
+points the other way on visible faces: use ``n: vec3 = -normalize(tt_Normal)``
+(see `Culling, winding, and normals`_). Lighting is shader-only: StaticColor /
+texture materials are unchanged.
 
 .. code-block:: python
 
@@ -368,6 +370,45 @@ lighting demos where per-face normals are expected.
     sphere = Prefab3D.latlong_uv_sphere(0.5, stacks=6, slices=12)
     sphere.material_id = shader_mat_id
     root.add_child(sphere)
+
+Culling, winding, and normals
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+3D triangles are **one-sided**: a triangle seen from behind is not drawn, and there
+is no switch to disable this. If a mesh is invisible, look at it from the other side
+first.
+
+The normal of a triangle ``(a, b, c)`` is ``cross(b - a, c - a)``. The triangle is
+drawn only when that normal points **away from the camera**. With the default
+left-handed camera, its vertices then appear counter-clockwise on screen. For
+example ``Prefab3D.unitary_square()`` is visible from the ``-Z`` side only.
+
+Two consequences:
+
+- On every visible face, ``tt_Normal`` points away from the camera. Shaders must
+  negate it to get the outward normal used for lighting.
+- ``mesh.flipped_normals = True``, set **before** ``append_root``, selects the other
+  side. Visible faces still have a normal pointing away from the camera, so shaders
+  do not change. ``fast_load(..., flip_triangles=True)`` sets this for loaded models.
+
+**Seeing a flat mesh from both sides** takes two copies, one of them flipped:
+
+.. code-block:: python
+
+    for flipped in (False, True):
+        quad = Prefab3D.unitary_square()
+        quad.material_id = material_id
+        quad.flipped_normals = flipped
+        self.rc.append_root(quad)
+
+**Seeing a sphere from the inside**, for a sky around the camera:
+
+.. code-block:: python
+
+    sky = Prefab3D.latlong_uv_sphere(90.0, stacks=10, slices=16)
+    sky.material_id = sky_material_id
+    sky.flipped_normals = True
+    self.rc.append_root(sky)
 
 Loading models
 ^^^^^^^^^^^^^^
