@@ -1,6 +1,6 @@
 use nalgebra_glm::{lerp, Vec2, Vec3, Vec4};
 
-use super::SmallTriangleBuffer;
+use super::triangle_clipping::SmallTriangleBuffer;
 
 fn interpolate_clip_varyings(
     p1: &Vec4,

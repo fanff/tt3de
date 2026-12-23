@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from collections import defaultdict
 import ast
+import copy
 import json
 import traceback
 from typing import Any, Dict, List, Optional, Tuple, Set
@@ -64,6 +65,17 @@ LIGHT_ACCESSORS: Dict[str, Tuple[int, IRType, OpCodes]] = {
     "tt_lightDirection": (1, IRType.V3, OpCodes.TT_LIGHT_DIRECTION),
     "tt_lightPosition": (1, IRType.V3, OpCodes.TT_LIGHT_POSITION),
     "tt_lightAttenuation": (1, IRType.V3, OpCodes.TT_LIGHT_ATTENUATION),
+}
+
+# Reads of the previous frame: name -> (return type, opcode). The argument is a vec2:
+# 0..1 over the canvas, or a column and a row for the ``At`` names.
+PREVIOUS_FRAME_READS: Dict[str, Tuple[IRType, OpCodes]] = {
+    "tt_previousFront": (IRType.V4, OpCodes.TT_PREVIOUS_FRONT),
+    "tt_previousBack": (IRType.V4, OpCodes.TT_PREVIOUS_BACK),
+    "tt_previousGlyph": (IRType.I32, OpCodes.TT_PREVIOUS_GLYPH),
+    "tt_previousFrontAt": (IRType.V4, OpCodes.TT_PREVIOUS_FRONT_AT),
+    "tt_previousBackAt": (IRType.V4, OpCodes.TT_PREVIOUS_BACK_AT),
+    "tt_previousGlyphAt": (IRType.I32, OpCodes.TT_PREVIOUS_GLYPH_AT),
 }
 
 # TTSL names follow the OpenGL/GLSL convention `gl_<CamelCase>` as `tt_<CamelCase>`.
@@ -207,6 +219,19 @@ def mix_result_type(node: ast.AST, arg_types: List[IRType]) -> IRType:
     return a_ty
 
 
+def previous_frame_result_type(
+    node: ast.AST, name: str, arg_types: List[IRType]
+) -> IRType:
+    """Check the argument of a ``tt_previous*`` call and give its result type."""
+    if len(arg_types) != 1:
+        raise CompileError(
+            node, f"{name} expects 1 argument (vec2), got {len(arg_types)}"
+        )
+    if arg_types[0] != IRType.V2:
+        raise CompileError(node, f"{name} argument must be vec2, got {arg_types[0]}")
+    return PREVIOUS_FRAME_READS[name][0]
+
+
 def conversion_result_type(node: ast.AST, name: str, arg_types: List[IRType]) -> IRType:
     if len(arg_types) != 1:
         raise CompileError(node, f"{name} expects 1 argument, got {len(arg_types)}")
@@ -217,8 +242,140 @@ def conversion_result_type(node: ast.AST, name: str, arg_types: List[IRType]) ->
     return CONVERSIONS[name][0]
 
 
+def texel_result_type(node: ast.AST, arg_types: List[IRType]) -> IRType:
+    if len(arg_types) != 3:
+        raise CompileError(
+            node,
+            "tt_texel expects 3 arguments (tex_index: int, col: int, row: int), "
+            f"got {len(arg_types)}",
+        )
+    if arg_types[0] != IRType.I32:
+        raise CompileError(
+            node, f"tt_texel first argument must be int, got {arg_types[0]}"
+        )
+    for name, ty in zip(("col", "row"), arg_types[1:]):
+        if ty not in (IRType.I32, IRType.F32):
+            raise CompileError(
+                node, f"tt_texel {name} must be an int or a float, got {ty}"
+            )
+    return IRType.V4
+
+
+def array_element_name(name: str, index: int) -> str:
+    """Name of the uniform that holds one element of a uniform array."""
+    return f"{name}[{index}]"
+
+
+def int_literal(node: ast.AST) -> Optional[int]:
+    """Value of an int literal, or ``None`` for anything else (``True`` included)."""
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    return None
+
+
+def always_returns(stmts: List[ast.stmt]) -> bool:
+    """True if no path goes past the end of ``stmts``."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.Return):
+            return True
+        if (
+            isinstance(stmt, ast.If)
+            and always_returns(stmt.body)
+            and always_returns(stmt.orelse)
+        ):
+            return True
+    return False
+
+
+# A shader with more loop steps than this takes too long to compile.
+MAX_LOOP_STEPS = 4096
+
+INT_BINARY_FOLDS = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+}
+INT_COMPARE_FOLDS = {
+    ast.Lt: lambda a, b: a < b,
+    ast.LtE: lambda a, b: a <= b,
+    ast.Gt: lambda a, b: a > b,
+    ast.GtE: lambda a, b: a >= b,
+    ast.Eq: lambda a, b: a == b,
+    ast.NotEq: lambda a, b: a != b,
+}
+
+
+class IntConstantFolder(ast.NodeTransformer):
+    """
+    Replace loop variables by their value, then compute what only depends on int
+    literals: ``+ - *``, ``float(...)``, and the ``if`` tests, whose dead branch is
+    removed (so ``if i > 0: ... u[i - 1]`` compiles for ``i = 0``).
+    """
+
+    def __init__(self, values: Dict[str, int]):
+        self.values = values
+
+    def visit_Name(self, node: ast.Name) -> ast.AST:
+        if node.id not in self.values:
+            return node
+        if not isinstance(node.ctx, ast.Load):
+            raise CompileError(
+                node, f"Loop variable '{node.id}' cannot be assigned inside its loop"
+            )
+        return ast.copy_location(ast.Constant(self.values[node.id]), node)
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        left, right = int_literal(node.left), int_literal(node.right)
+        fold = INT_BINARY_FOLDS.get(type(node.op))
+        if fold is None or left is None or right is None:
+            return node
+        return ast.copy_location(ast.Constant(fold(left, right)), node)
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
+        self.generic_visit(node)
+        value = int_literal(node.operand)
+        if value is None or not isinstance(node.op, ast.USub):
+            return node
+        return ast.copy_location(ast.Constant(-value), node)
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        self.generic_visit(node)
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "float"
+            and len(node.args) == 1
+            and int_literal(node.args[0]) is not None
+        ):
+            value = float(int_literal(node.args[0]))
+            return ast.copy_location(ast.Constant(value), node)
+        return node
+
+    def visit_If(self, node: ast.If) -> Any:
+        self.generic_visit(node)
+        test = node.test
+        if isinstance(test, ast.Compare) and len(test.ops) == 1:
+            left, right = int_literal(test.left), int_literal(test.comparators[0])
+            fold = INT_COMPARE_FOLDS.get(type(test.ops[0]))
+            if fold is not None and left is not None and right is not None:
+                return node.body if fold(left, right) else node.orelse
+        return node
+
+    def fold_statements(self, stmts: List[ast.stmt]) -> List[ast.stmt]:
+        """Fold a copy of ``stmts``."""
+        block = ast.Module(body=copy.deepcopy(stmts), type_ignores=[])
+        return self.visit(block).body
+
+
 class TTSLCompilerContext:
-    def __init__(self, globals_dict: Dict[SSAVarID, IRType]):
+    def __init__(
+        self,
+        globals_dict: Dict[SSAVarID, IRType],
+        uniform_arrays: Optional[Dict[str, int]] = None,
+    ):
+        # name -> length; element ``k`` is the uniform ``name[k]`` of ``globals_dict``
+        self.uniform_arrays: Dict[str, int] = uniform_arrays or {}
+        self.loop_steps = 0
         self.code = IRProgram()
         self.globals: Dict[SSAVarID, IRType] = globals_dict
         self.named_variables: Dict[SSAVarID, Temp] = {}
@@ -360,15 +517,6 @@ class TTSLCompilerContext:
                 return temp
         raise RuntimeError(f"TempID {tempid} not found")
 
-    def _last_meaningful_ir_op(self) -> Optional[OpCodes]:
-        """Last opcode in the IR stream, ignoring span bookkeeping (LABEL / COMMENT)."""
-        skip = {OpCodes.COMMENT, OpCodes.LABEL}
-        for instr in reversed(self.code.instrs):
-            if instr.op in skip:
-                continue
-            return instr.op
-        return None
-
     def _compile_return_shader_triple(self, node: ast.Return) -> None:
         if node.value is None:
             raise CompileError(
@@ -456,13 +604,52 @@ class TTSLCompilerContext:
             self.compile_if(node)
         elif isinstance(node, ast.While):
             self.compile_while(node)
+        elif isinstance(node, ast.For):
+            self.compile_for(node)
+        elif isinstance(node, (ast.Break, ast.Continue)):
+            keyword = type(node).__name__.lower()
+            raise CompileError(
+                node, f"'{keyword}' is not supported; put the rest of the body in an if"
+            )
         elif isinstance(node, ast.Return):
             self._compile_return_shader_triple(node)
         else:
             raise NotImplementedError(type(node))
 
+    def uniform_array_element(self, node: ast.Subscript) -> Temp:
+        """Input that ``name[index]`` reads, for an index known when compiling."""
+        name = node.value.id if isinstance(node.value, ast.Name) else None
+        if name not in self.uniform_arrays:
+            raise CompileError(
+                node, "Only a uniform array can be indexed, as in u_points[0]"
+            )
+        if not isinstance(node.ctx, ast.Load):
+            raise CompileError(node, f"Uniform array '{name}' cannot be assigned")
+        index = int_literal(IntConstantFolder({}).visit(copy.deepcopy(node.slice)))
+        if index is None:
+            raise CompileError(
+                node,
+                f"The index of '{name}' must be known when compiling: an int literal "
+                "or the variable of a for loop",
+            )
+        length = self.uniform_arrays[name]
+        if not 0 <= index < length:
+            raise CompileError(
+                node, f"Index {index} is out of range for '{name}', of length {length}"
+            )
+        return self.named_variables[array_element_name(name, index)]
+
+    def refuse_bare_array(self, node: ast.Name) -> None:
+        if node.id in self.uniform_arrays:
+            raise CompileError(
+                node, f"'{node.id}' is a uniform array: read one element, {node.id}[0]"
+            )
+
     def compile_expr(self, node, forced_type=None) -> Temp:
+        if isinstance(node, ast.Subscript):
+            return self.uniform_array_element(node)
         if isinstance(node, ast.Name):
+            self.refuse_bare_array(node)
             if node.id not in self.named_variables:
                 if forced_type is not None:
                     # Declare a new temp for this variable with the forced type
@@ -717,6 +904,8 @@ class TTSLCompilerContext:
                         ),
                     )
                     return result_reg
+                elif func.id == "tt_texel":
+                    return self.compile_texel(node, args)
                 elif func.id in CONVERSIONS:
                     # int(x) goes toward zero, as in Python. A value that already has
                     # the requested type is kept.
@@ -734,6 +923,8 @@ class TTSLCompilerContext:
                         comment=f"{func.id} r{arg_reg.id} -> r{result_reg.id}",
                     )
                     return result_reg
+                elif func.id in PREVIOUS_FRAME_READS:
+                    return self.compile_previous_frame_read(node, func.id, args)
                 elif func.id in LIGHT_ACCESSORS:
                     argc, ret_ty, opcode = LIGHT_ACCESSORS[func.id]
                     if len(args) != argc:
@@ -1014,6 +1205,49 @@ class TTSLCompilerContext:
             )
         return result_reg
 
+    def compile_texel(self, node: ast.AST, args: List[ast.expr]) -> Temp:
+        """``tt_texel(texture, col, row)``; a float column or row goes toward zero."""
+        arg_types = [self.type_of(arg) for arg in args]
+        result_type = texel_result_type(node, arg_types)
+        regs = []
+        for arg, ty in zip(args, arg_types):
+            reg = self.compile_expr(arg, ty)
+            if ty == IRType.F32:
+                int_reg = self.alloc_temp_for_type(IRType.I32)
+                self.emit_1(OpCodes.TO_INT, reg, int_reg)
+                reg = int_reg
+            regs.append(reg)
+        result_reg = self.alloc_temp_for_type(result_type)
+        self.emit(
+            OpCodes.TT_TEXEL,
+            regs[0],
+            regs[1],
+            regs[2],
+            None,
+            result_reg,
+            comment=(
+                f"tt_texel r{regs[0].id}, r{regs[1].id}, r{regs[2].id}"
+                f" -> r{result_reg.id}"
+            ),
+        )
+        return result_reg
+
+    def compile_previous_frame_read(
+        self, node: ast.Call, name: str, args: list[ast.expr]
+    ) -> Temp:
+        result_type = previous_frame_result_type(
+            node, name, [self.type_of(arg) for arg in args]
+        )
+        at_reg = self.compile_expr(args[0], IRType.V2)
+        result_reg = self.alloc_temp_for_type(result_type)
+        self.emit_1(
+            PREVIOUS_FRAME_READS[name][1],
+            at_reg,
+            result_reg,
+            comment=f"{name} r{at_reg.id} -> r{result_reg.id}",
+        )
+        return result_reg
+
     def compile_min_max(self, node: ast.Call, name: str, args: list[ast.expr]) -> Temp:
         ty = min_max_result_type(node, name, [self.type_of(arg) for arg in args])
         a_reg = self.compile_expr(args[0], ty)
@@ -1095,7 +1329,7 @@ class TTSLCompilerContext:
 
                 self.compile_block(node.body)
                 jmp_end_pos: Optional[int] = None
-                if self._last_meaningful_ir_op() != OpCodes.RET:
+                if not always_returns(node.body):
                     jmp_end_pos = self.emit_2(OpCodes.JMP, None, None, None)
 
                 else_start = self.code.instructions_count()
@@ -1148,7 +1382,7 @@ class TTSLCompilerContext:
                     self.code.patch_target(jmp_true_pos, then_start)
 
                 jmp_end_pos: Optional[int] = None
-                if self._last_meaningful_ir_op() != OpCodes.RET:
+                if not always_returns(node.body):
                     jmp_end_pos = self.emit_2(OpCodes.JMP, None, None, None)
 
                 else_start = self.code.instructions_count()
@@ -1183,7 +1417,7 @@ class TTSLCompilerContext:
         # 4. jump to end (skip else) — skip when the then-branch already ends in RET,
         #    otherwise we emit dead IR after RET that breaks CFG construction.
         jmp_end_pos: Optional[int] = None
-        if self._last_meaningful_ir_op() != OpCodes.RET:
+        if not always_returns(node.body):
             jmp_end_pos = self.emit_2(OpCodes.JMP, None, None, None)
 
         # 5. else block
@@ -1212,6 +1446,51 @@ class TTSLCompilerContext:
         self.emit_2(OpCodes.JMP, loop_start, 0, 0)
         exit_pos = len(self.code)
         self.code.patch_target(jmp_exit_pos, exit_pos)
+
+    def compile_for(self, node: ast.For) -> None:
+        """Unroll ``for i in range(...)``: compile the body once per value of ``i``."""
+        if not isinstance(node.target, ast.Name):
+            raise CompileError(node, "A for loop needs one variable: for i in range(8)")
+        name = node.target.id
+        if name in self.named_variables or name in self.uniform_arrays:
+            raise CompileError(
+                node, f"Loop variable '{name}' is already the name of a variable"
+            )
+        if node.orelse:
+            raise CompileError(node, "'else' after a for loop is not supported")
+        call = node.iter
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "range"
+            and not call.keywords
+            and 1 <= len(call.args) <= 3
+        ):
+            raise CompileError(
+                node, "A for loop must go over range(n), range(a, b) or range(a, b, step)"
+            )
+        folder = IntConstantFolder({})
+        bounds = [int_literal(folder.visit(copy.deepcopy(arg))) for arg in call.args]
+        if None in bounds:
+            raise CompileError(
+                node, "The arguments of range must be int literals; put an if in the body"
+            )
+        if len(bounds) == 3 and bounds[2] == 0:
+            raise CompileError(node, "The step of range must not be 0")
+
+        for value in range(*bounds):
+            self.loop_steps += 1
+            if self.loop_steps > MAX_LOOP_STEPS:
+                raise CompileError(
+                    node,
+                    f"The loops of this shader make more than {MAX_LOOP_STEPS} steps "
+                    "in total",
+                )
+            body = IntConstantFolder({name: value}).fold_statements(node.body)
+            for stmt in body:
+                self.compile_stmt(stmt)
+            if always_returns(body):
+                return
 
     def parse_args(self, fn_node: ast.FunctionDef):
         for arg in fn_node.args.args:
@@ -1269,7 +1548,10 @@ class TTSLCompilerContext:
                 raise NotImplementedError(
                     f"Unsupported binary operation {node.op} for types: {left_type}, {right_type}"
                 )
+        elif isinstance(node, ast.Subscript):
+            return self.uniform_array_element(node).ty
         elif isinstance(node, ast.Name):
+            self.refuse_bare_array(node)
             if "id" in node._fields:
                 if node.id in self.named_variables:
                     return self.named_variables[node.id].ty
@@ -1362,8 +1644,12 @@ class TTSLCompilerContext:
                         node,
                         "Cannot determine return type of tt_texture (need int, vec2 arguments)",
                     )
+                elif node.id == "tt_texel" and type_args is not None:
+                    return texel_result_type(node, type_args)
                 elif node.id in CONVERSIONS and type_args is not None:
                     return conversion_result_type(node, node.id, type_args)
+                elif node.id in PREVIOUS_FRAME_READS and type_args is not None:
+                    return previous_frame_result_type(node, node.id, type_args)
                 elif node.id in LIGHT_ACCESSORS:
                     argc, ret_ty, _opcode = LIGHT_ACCESSORS[node.id]
                     if type_args is None:
@@ -1536,15 +1822,31 @@ def compile_ttsl_function(
     _validate_shader_returns_annotation(fn_node)
 
     typed_globals = {}
+    uniform_arrays: Dict[str, int] = {}
     for k, pytype in globals_dict.items():
+        length = None
+        if isinstance(pytype, tuple):
+            # (element type, length)
+            if len(pytype) != 2 or type(pytype[1]) is not int or pytype[1] < 1:
+                raise CompileError(
+                    fn_node,
+                    f"Uniform array '{k}' must be declared as (type, length), "
+                    f"such as (glm.vec3, 8); got {pytype}",
+                )
+            pytype, length = pytype
         if pytype not in ALLOWED_IR_TYPES:
             raise CompileError(
                 fn_node,
                 f"Unsupported global variable type for '{k}': {pytype}",
             )
-        typed_globals[k] = ALLOWED_IR_TYPES[pytype]
+        if length is None:
+            typed_globals[k] = ALLOWED_IR_TYPES[pytype]
+            continue
+        uniform_arrays[k] = length
+        for index in range(length):
+            typed_globals[array_element_name(k, index)] = ALLOWED_IR_TYPES[pytype]
 
-    sc = TTSLCompilerContext(typed_globals)
+    sc = TTSLCompilerContext(typed_globals, uniform_arrays)
     sc.parse_args(fn_node)
     sc.compile_block(tree.body)
     sc.code.fix_jump_targets()
@@ -1846,12 +2148,27 @@ class SSARenamer:
         You MUST pre-seed stacks for globals/params if they’re representable as
         variables.
         """
-        self._rename_block(self.entry_idx)
+        # Walk the dominator tree with an explicit stack: a long shader has more blocks
+        # than Python can recurse. A block is left once its children are done.
+        stack = [
+            (self._enter_block(self.entry_idx), iter(self.dom_tree[self.entry_idx]))
+        ]
+        while stack:
+            pushed_vars, children = stack[-1]
+            child = next(children, None)
+            if child is not None:
+                stack.append(
+                    (self._enter_block(child), iter(self.dom_tree.get(child, [])))
+                )
+                continue
+            # Pop versions defined in this block (in reverse push order)
+            for v in reversed(pushed_vars):
+                self.pop(v)
+            stack.pop()
 
-    def _rename_block(self, nodeId: NodeID) -> None:
+    def _enter_block(self, nodeId: NodeID) -> List[SSAVarID]:
+        """Rename one block; return the variables pushed, to pop when leaving it."""
         node = self.cfg.nodes[nodeId]
-        if node is None:
-            return
 
         # Track what we pushed in THIS block so we can pop on exit
         pushed_vars: List[SSAVarID] = []
@@ -1866,13 +2183,7 @@ class SSARenamer:
         # 3) Fill phi operands in successors
         self.fill_phi_operands_from_block(nodeId)
 
-        # 4) Recurse into dominator tree children
-        for child in self.dom_tree.get(nodeId, []):
-            self._rename_block(child)
-
-        # 5) Pop versions defined in this block (in reverse push order)
-        for v in reversed(pushed_vars):
-            self.pop(v)
+        return pushed_vars
 
 
 class CompilationPass:
@@ -2184,6 +2495,27 @@ class CFGSimplifyPass(CompilationPass):
 
 RegisterAddress = Tuple[IRType, int]  # (type, register_id)
 
+# Highest register of a bank (``[T; 256]`` in Rust).
+MAX_REGISTER = 255
+
+
+def pack_bytecode(words: List[List[int]]) -> bytes:
+    """
+    Pack the bytecode dump, one byte per number.
+
+    Jump addresses and register numbers above 255 do not fit: they are written as 255.
+    Nothing executes these bytes; ``CompilationStateResult.final_byte_code`` keeps the
+    exact numbers.
+    """
+    return bytes(min(number, 255) for word in words for number in word)
+
+
+def seed_constants(reg_settings: "RegisterSettings", rar: "RegisterAllocationResult"):
+    """Put the constants that have a register in the seed, as shown by the dump."""
+    for (ty, reg_id), value in rar.const_id_to_registers.values():
+        if reg_id <= MAX_REGISTER:
+            reg_settings.set_register(ty, reg_id, value)
+
 
 @dataclass
 class RegisterAllocationResult:
@@ -2208,12 +2540,12 @@ class RegisterAllocatorPass(CompilationPass):
         # count of registers per type (must stay within VM banks: [T; 256], indices 0..255;
         # allocator uses 1..=count; reg 0 reserved for default_vars_to_registers bindings)
         register_counts: dict[IRType, int] = {
-            IRType.BOOL: 255,
-            IRType.I32: 255,
-            IRType.F32: 255,
-            IRType.V2: 255,
-            IRType.V3: 255,
-            IRType.V4: 255,
+            IRType.BOOL: MAX_REGISTER,
+            IRType.I32: MAX_REGISTER,
+            IRType.F32: MAX_REGISTER,
+            IRType.V2: MAX_REGISTER,
+            IRType.V3: MAX_REGISTER,
+            IRType.V4: MAX_REGISTER,
         }
         allocated_registers: Dict[IRType, Set[int]] = {}
 
@@ -2230,13 +2562,19 @@ class RegisterAllocatorPass(CompilationPass):
         # is encountered in ``named_variables`` below (see ``PIXELVAR_TT_PRIMITIVE_ID`` branch).
         allocated_registers[IRType.I32] = {1, 2, 3}
 
+        search_start: Dict[IRType, int] = {}
+
         def next_free_register(ty: IRType) -> int:
+            # No upper bound here: only the inputs live in the register banks when a
+            # shader runs, and they are checked below. Every other value is a Cranelift
+            # value, and its number is only shown in the bytecode dump.
             used = allocated_registers.setdefault(ty, set())
-            for reg_id in range(1, register_counts[ty] + 1):
-                if reg_id not in used:
-                    used.add(reg_id)
-                    return reg_id
-            raise RuntimeError(f"No free registers available for type {ty}")
+            reg_id = search_start.get(ty, 1)
+            while reg_id in used:
+                reg_id += 1
+            used.add(reg_id)
+            search_start[ty] = reg_id + 1
+            return reg_id
 
         # allocate registers for all variables first
         named_variables = ttsl_compiler.named_variables
@@ -2276,6 +2614,15 @@ class RegisterAllocatorPass(CompilationPass):
                 allocated_registers.setdefault(IRType.V3, set()).add(3)
             else:
                 idx = next_free_register(temp.ty)
+                if (
+                    idx > register_counts[temp.ty]
+                    and var_name in ttsl_compiler.ssa_entry_seed_names
+                ):
+                    raise RuntimeError(
+                        f"Too many uniforms of type {temp.ty}: no register left for "
+                        f"'{var_name}' (each element of an array takes one, and there "
+                        f"are {register_counts[temp.ty]} per type)"
+                    )
             var_names_to_registers[var_name] = (temp.ty, idx)
             tempids_to_registers[temp.id] = (temp.ty, idx)
 
@@ -2720,6 +3067,19 @@ class RegisterSettings:
         self.regs[ty][reg_id] = value
 
     def set_variable(self, name: str, value: Any):
+        """Starting value of a uniform; a list with one value per element for an array."""
+        if array_element_name(name, 0) in self.var_name_to_registers:
+            length = 1
+            while array_element_name(name, length) in self.var_name_to_registers:
+                length += 1
+            values = list(value)
+            if len(values) != length:
+                raise ValueError(
+                    f"Uniform array {name} has {length} elements, got {len(values)}."
+                )
+            for index, item in enumerate(values):
+                self.set_variable(array_element_name(name, index), item)
+            return
         if name not in self.var_name_to_registers:
             raise ValueError(f"Variable {name} not found in register allocation.")
         ty, reg_id = self.var_name_to_registers[name]
@@ -2981,20 +3341,13 @@ def all_passes_compilation_with_state(
         reg_settings = RegisterSettings(
             result.register_allocation.var_names_to_registers
         )
-        for (
-            ty,
-            reg_id,
-        ), value in result.register_allocation.const_id_to_registers.values():
-            reg_settings.set_register(ty, reg_id, value)
+        seed_constants(reg_settings, result.register_allocation)
         apply_engine_uniform_register_defaults(reg_settings)
         result.register_settings = reg_settings
         if result.ssa_module is not None:
             reg_settings.ssa_module = result.ssa_module
 
-        all_bytecode_instrs = []
-        for bytecode_instr in final_byte_code:
-            all_bytecode_instrs.extend(bytecode_instr)
-        result.byte_array = bytes(all_bytecode_instrs)
+        result.byte_array = pack_bytecode(final_byte_code)
         result.last_completed_stage = "bytecode"
     except Exception as exc:
         result.error = exc
@@ -3021,14 +3374,8 @@ def all_passes_compilation(
     final_byte_code = PassToByteCode(cc).run(rar)
 
     reg_settings = RegisterSettings(rar.var_names_to_registers)
-    for (ty, reg_id), value in rar.const_id_to_registers.values():
-        reg_settings.set_register(ty, reg_id, value)
+    seed_constants(reg_settings, rar)
     apply_engine_uniform_register_defaults(reg_settings)
     reg_settings.ssa_module = ssa_module
 
-    all_bytecode_instrs = []
-    for bytecode_instr in final_byte_code:
-        all_bytecode_instrs.extend(bytecode_instr)
-    # convert the bytecode to a bytes array
-    byte_array = bytes(all_bytecode_instrs)
-    return byte_array, reg_settings
+    return pack_bytecode(final_byte_code), reg_settings

@@ -3,6 +3,11 @@ use nalgebra_glm::{Vec2, Vec3, Vec4};
 /// Host-provided 2D texture sampling for TTSL ``TT_TEXTURE`` / ``tt_texture``.
 pub trait TtslTextureEnv {
     fn sample_tt_texture(&self, idx: i32, uv: Vec2) -> Vec4;
+
+    /// Exact texel read for ``tt_texel``; opaque black when the host has no texels.
+    fn fetch_tt_texel(&self, _idx: i32, _col: i32, _row: i32) -> Vec4 {
+        Vec4::new(0.0, 0.0, 0.0, 1.0)
+    }
 }
 
 /// Host-provided light table for TTSL ``tt_light*`` accessors.

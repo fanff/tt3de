@@ -31,12 +31,13 @@ no indentation before `def` (use `textwrap.dedent` if needed).
 | Typed assignment | `x: float = 1.0` |
 | Assignment | `x = x * 2.0` |
 | `if` / `elif` / `else`, nested | `if x > 0.5:` |
+| `for` over a fixed range, nested | `for i in range(8):`, see [Loops](#loops) |
 | `return`, including early returns | `return (c, c, 0)` |
 | Comments | `# like this` |
 
 | Does not work | Write this instead |
 |---|---|
-| `for`, `while` | Repeat the lines: see [Loops](#loops) |
+| `while`, `break`, `continue` | A `for` with an `if` in its body: see [Loops](#loops) |
 | `x += 1.0` | `x = x + 1.0` |
 | `a, b = x, y` | Two assignments |
 | `y = a if test else b` | An `if` / `else` block |
@@ -63,6 +64,7 @@ with a dot: `1.0`, not `1`.
 | `==` `!=` | On two `int` only |
 | `and` | Between comparisons |
 | `v.x` `v.y` `v.z` `v.w` | Reading only |
+| `u_points[i]` | Reading one element of a [uniform array](#uniform-arrays) |
 | `vec3(x, y, z)`, `glm.vec3(x, y, z)` | One `float` per component; same for `vec2`, `vec4` |
 
 | Does not work | Write this instead |
@@ -129,6 +131,9 @@ All arguments of `min`, `max`, `mod` and `clamp` must have the same type:
 | `length(v)` | vec2, vec3, vec4 | Returns a float |
 | `normalize(v)` | vec2, vec3, vec4 | |
 | `tt_texture(index, uv)` | int, vec2 | [Texture sampling](ttsl.md) |
+| `tt_texel(index, col, row)` | int; int or float; int or float | One exact texel, no filter. Row 0 is the first row. [Texture sampling](ttsl.md) |
+| `tt_previousFront(uv)`, `tt_previousBack(uv)`, `tt_previousGlyph(uv)` | vec2, 0..1 | A cell of the previous frame. [Previous frame](ttsl.md) |
+| `tt_previousFrontAt(cell)`, `tt_previousBackAt(cell)`, `tt_previousGlyphAt(cell)` | vec2, column and row | Same, counted like `tt_FragCoord` |
 | `tt_lightColor(i)` and other `tt_light*` | int | [Lighting](ttsl.md) |
 
 Except for `abs`, `int`, `float` and the `tt_*` functions, each one also accepts the `glm.`
@@ -153,40 +158,83 @@ distances when you can.
 (loops)=
 ## Loops
 
-Loops do not compile, but a shader is a string, so Python can repeat the lines
-for you. This adds up three lights:
+`for` works over a range that is known when the shader is compiled:
 
 ```python
-LIGHT = """
-    to@: vec3 = tt_lightPosition(@) - tt_ViewPos
-    lit = lit + tt_lightColor(@) * (1.0 / (1.0 + dot(to@, to@)))
-"""
-
-SHADER_SRC = (
-    """
 def lights(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     lit: vec3 = vec3(0.0, 0.0, 0.0)
-"""
-    + "".join(LIGHT.replace("@", str(i)) for i in range(3))
-    + """
+    for i in range(3):
+        to: vec3 = tt_lightPosition(i) - tt_ViewPos
+        lit = lit + tt_lightColor(i) * (1.0 / (1.0 + dot(to, to)))
     c: vec4 = vec4(lit.x, lit.y, lit.z, 1.0)
     return (c, c, 0)
-"""
-)
 ```
 
+- `range(n)`, `range(a, b)` and `range(a, b, step)` work. The arguments are int
+  literals, or computed with `+ - *` from int literals and from the variable of an
+  outer loop: `for j in range(i, 6):`.
+- `i` is an `int`. Use `float(i)` to compute with floats. It cannot be assigned,
+  and it does not exist after the loop.
+- Variables assigned in the body keep their value from one step to the next.
+- `return` inside the body works. `break` and `continue` do not: put the rest of
+  the body in an `if`.
+
+The compiler repeats the body once per step, and every step is run for every
+cell: 100 steps cost 100 times the body. An `if` that only compares int constants,
+such as `if i > 0:`, is resolved when compiling and costs nothing.
+
+For a limit that changes at run time, loop over the maximum and test inside:
+
+```python
+for i in range(16):
+    if i < u_count:
+        total = total + u_weights[i]
+```
+
+(uniform-arrays)=
+## Uniform arrays
+
+Declare an array in `globals_dict` as `(type, length)`. The type is `float`, `int`,
+`bool`, `glm.vec2`, `glm.vec3` or `glm.vec4`:
+
+```python
+SRC = """
+def blobs(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
+    heat: float = 0.0
+    for i in range(8):
+        d: vec2 = tt_FragCoord - u_centers[i]
+        heat = heat + u_sizes[i] / (1.0 + dot(d, d))
+    c: vec4 = vec4(heat, heat * 0.5, 0.0, 1.0)
+    return (c, c, 0)
+"""
+
+bytecode, regs = all_passes_compilation(
+    SRC, "blobs", {"u_centers": (glm.vec2, 8), "u_sizes": (float, 8)}
+)
+regs.set_variable("u_centers", [glm.vec2(k * 10.0, 5.0) for k in range(8)])
+regs.set_variable("u_sizes", [4.0] * 8)
+```
+
+While the scene runs, set the whole array or one element:
+
+```python
+material_buffer.set_shader_uniform(material_id, "u_centers", centers)  # 8 values
+material_buffer.set_shader_uniform(material_id, "u_centers[2]", glm.vec2(1.0, 2.0))
+```
+
+The index must be known when compiling: a literal, a loop variable, or `+ - *` of
+them (`u_centers[i + 1]`). An index computed by the shader does not compile. To pick
+an element at run time, loop over the array and test `if i == wanted:`.
+
 (shader-size)=
-## Shader size limit
+## Shader size
 
-Each type has at most 255 registers. Every constant and every intermediate
-result takes one, and they are **never reused**, even after a variable is no
-longer needed. In practice, about 80 statements like `x = x * 1.5` fill the
-`float` registers. Unrolled loops get there quickly.
+The number of variables, constants and intermediate results is not limited.
+Two limits remain:
 
-To make a shader smaller:
+- **Uniforms**: about 250 per type. Each element of an array counts as one.
+- **Loops**: 4096 steps in total for one shader, nested loops included.
 
-- write one longer expression rather than many small assignments;
-- put a constant you use often in a variable: each literal `1.5` costs a register;
-- compute repeated sub-expressions once;
-- compute values that are the same for every pixel in Python, and pass them as
-  uniforms.
+Long shaders are slower to compile and to run. A loop of 1000 steps with one `if`
+takes a few seconds to compile. To keep a shader fast, compute repeated
+sub-expressions once, and compute values that are the same for every cell in Python.

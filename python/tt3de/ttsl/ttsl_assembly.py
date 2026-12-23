@@ -107,12 +107,19 @@ class OpCodes(Enum):
     MAX = "max"
     CLAMP = "clamp"
     TT_TEXTURE = "tt_texture"
+    TT_TEXEL = "tt_texel"
     TT_LIGHT_COUNT = "tt_lightCount"
     TT_LIGHT_TYPE = "tt_lightType"
     TT_LIGHT_COLOR = "tt_lightColor"
     TT_LIGHT_DIRECTION = "tt_lightDirection"
     TT_LIGHT_POSITION = "tt_lightPosition"
     TT_LIGHT_ATTENUATION = "tt_lightAttenuation"
+    TT_PREVIOUS_FRONT = "tt_previousFront"
+    TT_PREVIOUS_BACK = "tt_previousBack"
+    TT_PREVIOUS_GLYPH = "tt_previousGlyph"
+    TT_PREVIOUS_FRONT_AT = "tt_previousFrontAt"
+    TT_PREVIOUS_BACK_AT = "tt_previousBackAt"
+    TT_PREVIOUS_GLYPH_AT = "tt_previousGlyphAt"
 
 
 @dataclass
@@ -582,20 +589,23 @@ class CFG:
         if entry_idx is None:
             entry_idx = self.init_idx
 
-        visited: Set[int] = set()
-        postorder: List[int] = []
-
-        def dfs(n: int) -> None:
-            visited.add(n)
-            for s in self.successors(n):
-                if s not in visited and self.nodes[s] is not None:
-                    dfs(s)
-            postorder.append(n)
-
         if self.nodes[entry_idx] is None:
             return []
 
-        dfs(entry_idx)
+        # An explicit stack: a long shader has more blocks than Python can recurse.
+        visited: Set[int] = {entry_idx}
+        postorder: List[int] = []
+        stack = [(entry_idx, iter(self.successors(entry_idx)))]
+        while stack:
+            n, successors = stack[-1]
+            for s in successors:
+                if s not in visited and self.nodes[s] is not None:
+                    visited.add(s)
+                    stack.append((s, iter(self.successors(s))))
+                    break
+            else:
+                postorder.append(n)
+                stack.pop()
         postorder.reverse()
         return postorder
 
@@ -690,22 +700,9 @@ class CFG:
                 idom[n] = None
                 continue
 
-            # Immediate dominator = the dominator that is not dominated by any other dominator candidate.
-            # I.e., pick d such that no other c in candidates dominates d.
-            chosen: Optional[int] = None
-            for d in candidates:
-                dominated_by_other = False
-                for c in candidates:
-                    if c == d:
-                        continue
-                    if d in dom.get(c, set()):  # c dominates d
-                        dominated_by_other = True
-                        break
-                if not dominated_by_other:
-                    chosen = d
-                    break
-
-            idom[n] = chosen
+            # The dominators of a node form a chain: the closest one is the one that has
+            # the most dominators itself.
+            idom[n] = max(candidates, key=lambda d: len(dom.get(d, ())))
 
         return idom
 
@@ -873,6 +870,8 @@ def build_cfg_from_ir(
             current_node = None
         else:
             if current_node is None:
+                if instr.op is OpCodes.COMMENT:
+                    continue  # marks the end of a block that returned
                 print("Warning: instruction after return/jump without label.")
                 print(f"  Instr: {instr}")
             else:

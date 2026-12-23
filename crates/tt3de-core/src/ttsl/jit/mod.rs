@@ -418,6 +418,50 @@ mod tests {
     }
 
     #[test]
+    fn tt_texel_passes_index_column_and_row_to_the_env() {
+        struct EchoTex;
+        impl TtslTextureEnv for EchoTex {
+            fn sample_tt_texture(&self, _idx: i32, _uv: Vec2) -> Vec4 {
+                Vec4::zeros()
+            }
+            fn fetch_tt_texel(&self, idx: i32, col: i32, row: i32) -> Vec4 {
+                Vec4::new(idx as f32, col as f32, row as f32, 0.5)
+            }
+        }
+        let json = r#"{
+            "version": 1,
+            "entry": 0,
+            "inputs": [
+                {"name": "idx", "ty": "I32", "temp": 1, "reg": 10},
+                {"name": "col", "ty": "I32", "temp": 2, "reg": 11},
+                {"name": "row", "ty": "I32", "temp": 3, "reg": 12}
+            ],
+            "temps": {"1": "I32", "2": "I32", "3": "I32", "4": "V4", "5": "I32"},
+            "consts": [{"id": 0, "ty": "I32", "value": [0]}],
+            "blocks": [{
+                "id": 0,
+                "name": "entry",
+                "instrs": [
+                    {"op": "tt_texel", "ty": "V4", "dst": 4, "src": [1, 2, 3]},
+                    {"op": "load_const", "ty": "I32", "dst": 5, "imm": 0},
+                    {"op": "ret", "src": [4, 4, 5]}
+                ]
+            }]
+        }"#;
+        let compiled = compile_ttsl_json(json).expect("tt_texel SSA should compile");
+        let mut regs = Registers::new();
+        regs.i32_[10] = 3;
+        regs.i32_[11] = -7;
+        regs.i32_[12] = 12;
+        let tex = EchoTex;
+        let (front, _back, _glyph) =
+            compiled.run(&mut regs, Some(&tex as &dyn TtslTextureEnv), None);
+        assert_eq!(front, Vec4::new(3.0, -7.0, 12.0, 0.5));
+        let (front, _back, _glyph) = compiled.run(&mut regs, None, None);
+        assert_eq!(front, Vec4::new(0.0, 0.0, 0.0, 1.0));
+    }
+
+    #[test]
     fn tt_texture_without_env_is_opaque_black() {
         let json = r#"{
             "version": 1,

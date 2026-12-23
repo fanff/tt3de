@@ -86,6 +86,27 @@ impl<const SIZE: usize> UvMapper for TextureCustom<SIZE> {
     }
 }
 
+/// Position in the data of the texel at `col`, `row`: out of range values wrap on a
+/// repeated axis and clamp on the others. `None` when the texture has no texels.
+fn texel_offset(
+    (col, row): (i32, i32),
+    (width, height): (usize, usize),
+    (repeat_x, repeat_y): (bool, bool),
+) -> Option<usize> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let resolve = |value: i32, size: usize, repeat: bool| {
+        let (value, size) = (value as i64, size as i64);
+        if repeat {
+            value.rem_euclid(size) as usize
+        } else {
+            value.clamp(0, size - 1) as usize
+        }
+    };
+    Some(resolve(row, height, repeat_y) * width + resolve(col, width, repeat_x))
+}
+
 #[derive(Clone)]
 pub struct Texture<const SIZE: usize> {
     data: Box<[RGBA]>,
@@ -118,6 +139,13 @@ impl<const SIZE: usize> Texture<SIZE> {
             filter_mode,
         }
     }
+    /// Texel at an exact column and row; see [`texture_buffer::TextureBuffer::texel`].
+    pub fn texel(&self, col: i32, row: i32) -> Option<RGBA> {
+        let repeat = (self.repeat_x, self.repeat_y);
+        let offset = texel_offset((col, row), (SIZE, SIZE), repeat)?;
+        self.data.get(offset).copied()
+    }
+
     #[inline(always)]
     pub fn uv_map_inline(&self, u: f32, v: f32) -> RGBA {
         let tx = u * (SIZE as f32);
@@ -210,6 +238,13 @@ impl<const SIZE: usize> TextureCustom<SIZE> {
             repeat_y,
             filter_mode,
         }
+    }
+
+    /// Texel at an exact column and row; see [`texture_buffer::TextureBuffer::texel`].
+    pub fn texel(&self, col: i32, row: i32) -> Option<RGBA> {
+        let repeat = (self.repeat_x, self.repeat_y);
+        let offset = texel_offset((col, row), (self.width, self.height), repeat)?;
+        self.texture.data.get(offset).copied()
     }
 
     pub fn uv_map_inline(&self, u: f32, v: f32) -> RGBA {

@@ -84,7 +84,8 @@ class TextureBufferPy:
             int: The index of the texture.
 
         Raises:
-            ValueError: The number of pixels is not ``image_width * image_height``.
+            ValueError: The number of pixels is not ``image_width * image_height``, or
+                the buffer is full.
         """
         ...
 
@@ -113,7 +114,7 @@ class TextureBufferPy:
 
         Raises:
             ValueError: The glyph table does not have one of the characters, there is no
-                text, or ``colors`` does not have one color per line.
+                text, ``colors`` does not have one color per line, or the buffer is full.
         """
         ...
 
@@ -174,6 +175,9 @@ class TextureBufferPy:
             pixels (List[int]): The pixel data.
             pix_size_width (int): The width of each pixel.
             pix_size_height (int): The height of each pixel.
+
+        Raises:
+            ValueError: The buffer is full.
         """
         ...
 
@@ -807,6 +811,9 @@ class DrawingBufferPy:
     def hard_clear(self, default_depth: float) -> None:
         """
         Clears the drawing buffer with a default depth value.
+
+        When a shader reads the previous frame (``tt_previousFront``, ...), the canvas
+        that was just rendered is kept for it.
 
         Args:
             default_depth (float): The default depth value to set.

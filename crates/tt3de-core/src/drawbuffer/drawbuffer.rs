@@ -14,6 +14,7 @@ use nalgebra_glm::Vec4;
 use super::super::texturebuffer::texture_buffer::TextureBuffer;
 use super::blend::{blend_front, BlendMode, GlyphPolicy};
 use super::glyphset::{find_glyph_index, SPACE};
+use super::previous_frame::bind_previous_frame;
 use crate::material::MaterialBuffer;
 use crate::material::{
     apply_material, bump_material_apply_generation_for_pass, set_material_pass_resolution,
@@ -446,6 +447,13 @@ pub const CANVAS_CELL_INIT: CanvasCell = CanvasCell {
 pub struct DrawBuffer<const DEPTH_LAYER_COUNT: usize, DepthBufferAccuracy: Number> {
     pub depthbuffer: Box<[DepthBufferCell<DepthBufferAccuracy, DEPTH_LAYER_COUNT>]>,
     pub canvas: Box<[CanvasCell]>,
+    /// Canvas of the previous frame, for the TTSL ``tt_previous*`` functions; see
+    /// [`DrawBuffer::clear_canvas`]. `None` when there is none, or when no shader reads it.
+    previous_canvas: Option<Box<[CanvasCell]>>,
+    /// A material of the last pass reads the previous frame.
+    keep_previous: bool,
+    /// A material pass ran since the last [`DrawBuffer::clear_canvas`].
+    shaded: bool,
     pub pixbuffer: Box<[PixInfo<f32>]>,
     pub row_count: usize,
     pub col_count: usize,
@@ -500,6 +508,9 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         DrawBuffer {
             depthbuffer,
             canvas,
+            previous_canvas: None,
+            keep_previous: false,
+            shaded: false,
             pixbuffer,
             col_count,
             row_count,
@@ -523,6 +534,40 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
             depth_cell.clear(value, idx * L);
         }
     }
+    /// Start a new frame: empty the canvas.
+    ///
+    /// When a shader of the finished frame reads the previous one, the finished canvas is
+    /// kept as the new previous frame. The two buffers are swapped, so nothing is copied.
+    /// Clearing again before the next material pass keeps the same previous frame.
+    pub fn clear_canvas(&mut self) {
+        if self.shaded {
+            self.shaded = false;
+            if self.keep_previous {
+                let len = self.canvas.len();
+                let mut finished = self
+                    .previous_canvas
+                    .take()
+                    .unwrap_or_else(|| vec![CANVAS_CELL_INIT; len].into_boxed_slice());
+                std::mem::swap(&mut finished, &mut self.canvas);
+                self.previous_canvas = Some(finished);
+            } else {
+                self.previous_canvas = None;
+            }
+        }
+        self.canvas.fill(CANVAS_CELL_INIT);
+    }
+
+    /// Canvas of the previous frame, row by row, or `None` (see [`Self::clear_canvas`]).
+    pub fn previous_canvas(&self) -> Option<&[CanvasCell]> {
+        self.previous_canvas.as_deref()
+    }
+
+    /// Record that a material pass writes the canvas, and if the next frame needs it.
+    fn begin_material_pass(&mut self, materials: &MaterialBuffer) {
+        self.shaded = true;
+        self.keep_previous = materials.reads_previous_frame();
+    }
+
     pub fn clear_pixinfo(&mut self) {
         for pixinfo in self.pixbuffer.iter_mut() {
             pixinfo.clear();
@@ -549,18 +594,18 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
     /// Converts a normalized device coordinate (NDC) to the edge of a cell: the corner of
     /// a filled shape (triangle, rectangle), rounded to the cell grid.
     ///
-    /// Edges go from `0` to `col_count` / `row_count` included: a shape that reaches the
-    /// right or bottom border of the view has its corner *after* the last cell, so the
-    /// rasterizer, which fills the cells whose center is inside the shape, fills that cell.
+    /// A shape that reaches the right or bottom border of the view has its corner *after*
+    /// the last cell (`col_count` / `row_count`), so the rasterizer, which fills the cells
+    /// whose center is inside the shape, fills that cell.
     /// [`Self::ndc_to_screen_floating_with_clamp`] is for cell indices and stops one before.
-    pub fn ndc_to_screen_edge_with_clamp(&self, v: &Vec2) -> Vec2 {
-        let as_screen = self.ndc_to_screen_floating(v);
-
-        clamp_vec(
-            &round(&as_screen),
-            &Vec2::zeros(),
-            &vec2(self.col_count as f32, self.row_count as f32),
-        )
+    ///
+    /// The result is **not** clamped to the view: moving a corner without its UV would shift
+    /// the texture. The rasterizer skips the cells outside of the view.
+    ///
+    /// Halves round up on both sides of zero, so a shape keeps its size in cells when it
+    /// moves across the left or top border (`f32::round` would go away from zero).
+    pub fn ndc_to_screen_edge(&self, v: &Vec2) -> Vec2 {
+        self.ndc_to_screen_floating(v).map(|e| (e + 0.5).floor())
     }
 
     /// Converts a normalized device coordinate (NDC) to the index of a cell (col, row),
@@ -794,6 +839,12 @@ pub fn apply_material_on<const TEXTURESIZE: usize, const DEPTHLAYER: usize>(
 ) {
     bump_material_apply_generation_for_pass();
     set_material_pass_resolution(draw_buffer.col_count, draw_buffer.row_count);
+    draw_buffer.begin_material_pass(material_buffer);
+    let _previous = bind_previous_frame(
+        draw_buffer.previous_canvas.as_deref(),
+        draw_buffer.col_count,
+        draw_buffer.row_count,
+    );
     for (depth_cell, canvascell) in draw_buffer
         .depthbuffer
         .iter()
@@ -828,6 +879,7 @@ pub fn apply_material_on_parallel<const TEXTURESIZE: usize, const DEPTHLAYER: us
     primitive_buffer: &PrimitiveBuffer,
 ) {
     bump_material_apply_generation_for_pass();
+    draw_buffer.begin_material_pass(material_buffer);
     pool.install(|| {
         let row_count = draw_buffer.row_count;
         let col_count = draw_buffer.col_count;
@@ -843,6 +895,7 @@ pub fn apply_material_on_parallel<const TEXTURESIZE: usize, const DEPTHLAYER: us
         let pixbuffer = &draw_buffer.pixbuffer;
         let depth_sl = draw_buffer.depthbuffer.as_ref();
         let canvas_sl = draw_buffer.canvas.as_mut();
+        let previous = draw_buffer.previous_canvas.as_deref();
 
         depth_sl
             .par_chunks(chunk_size)
@@ -850,6 +903,7 @@ pub fn apply_material_on_parallel<const TEXTURESIZE: usize, const DEPTHLAYER: us
             .for_each(|(depth_chunk, canvas_chunk)| {
                 // per thread: each worker shades with its own register scratch
                 set_material_pass_resolution(col_count, row_count);
+                let _previous = bind_previous_frame(previous, col_count, row_count);
                 for (depth_cell, canvas_cell) in depth_chunk.iter().zip(canvas_chunk.iter_mut()) {
                     for depth_layer in (0..DEPTHLAYER).rev() {
                         let pixinfo = pixbuffer[depth_cell.pixinfo[depth_layer]];
@@ -912,6 +966,12 @@ pub fn apply_material_transparent_on<const TEXTURESIZE: usize, const DEPTHLAYER:
 ) {
     bump_material_apply_generation_for_pass();
     set_material_pass_resolution(opaque_buffer.col_count, opaque_buffer.row_count);
+    opaque_buffer.begin_material_pass(material_buffer);
+    let _previous = bind_previous_frame(
+        opaque_buffer.previous_canvas.as_deref(),
+        opaque_buffer.col_count,
+        opaque_buffer.row_count,
+    );
     for idx in 0..transparent_buffer.depthbuffer.len() {
         let trans_cell = transparent_buffer.depthbuffer[idx];
         let opaque_depth = opaque_buffer.depthbuffer[idx].depth[0];
@@ -942,6 +1002,131 @@ pub fn apply_material_transparent_on<const TEXTURESIZE: usize, const DEPTHLAYER:
                 mat.blend_mode(),
                 mat.glyph_policy(),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_previous_canvas {
+    use super::*;
+    use crate::material::materials::Material;
+    use crate::material::shader_material::ShaderMaterial;
+
+    /// A shader that returns the front, back and glyph the same cell had.
+    const KEEP_CELL: &str = r#"{
+        "version": 1,
+        "entry": 0,
+        "inputs": [{"name": "tt_FragCoord", "ty": "V2", "temp": 1, "reg": 1}],
+        "temps": {"1": "V2", "2": "V4", "3": "V4", "4": "I32"},
+        "consts": [],
+        "blocks": [{
+            "id": 0,
+            "name": "entry",
+            "instrs": [
+                {"op": "tt_previousFrontAt", "ty": "V4", "dst": 2, "src": [1]},
+                {"op": "tt_previousBackAt", "ty": "V4", "dst": 3, "src": [1]},
+                {"op": "tt_previousGlyphAt", "ty": "I32", "dst": 4, "src": [1]},
+                {"op": "ret", "src": [2, 3, 4]}
+            ]
+        }]
+    }"#;
+
+    fn materials(reads_previous: bool) -> MaterialBuffer {
+        let mut materials = MaterialBuffer::new(2);
+        materials.add_static(RGBA::new(1, 2, 3, 255), RGBA::new(4, 5, 6, 255), 7);
+        if reads_previous {
+            let shader = ShaderMaterial::from_ssa_json(KEEP_CELL).expect("shader compiles");
+            materials.add_material(Material::Shader(shader));
+        }
+        materials
+    }
+
+    fn drawn_buffer() -> DrawBuffer<1, f32> {
+        let mut db = DrawBuffer::<1, f32>::new(2, 3, 10.0, false, false);
+        db.set_canvas_content(
+            1,
+            2,
+            Color::new(10, 20, 30, 255),
+            Color::new(40, 50, 60, 70),
+            42,
+        );
+        db
+    }
+
+    #[test]
+    fn the_finished_canvas_becomes_the_previous_one() {
+        let mut db = drawn_buffer();
+        db.begin_material_pass(&materials(true));
+        assert!(db.previous_canvas().is_none(), "first frame");
+
+        db.clear_canvas();
+        assert_eq!(db.get_canvas_cell(1, 2).glyph, 0);
+        let kept = db.previous_canvas().expect("kept")[5];
+        assert_eq!(kept.front_color, Color::new(10, 20, 30, 255));
+        assert_eq!(kept.back_color, Color::new(40, 50, 60, 70));
+        assert_eq!(kept.glyph, 42);
+
+        // no pass since: clearing again does not lose it
+        db.clear_canvas();
+        assert_eq!(db.previous_canvas().expect("kept")[5].glyph, 42);
+    }
+
+    #[test]
+    fn nothing_is_kept_when_no_shader_reads_it() {
+        let mut db = drawn_buffer();
+        db.begin_material_pass(&materials(false));
+        db.clear_canvas();
+        assert!(db.previous_canvas().is_none());
+    }
+
+    #[test]
+    fn a_pass_reads_the_previous_canvas_on_every_thread() {
+        let mut materials = materials(true);
+        materials.mats.swap(0, 1); // material 0 is the one of the untouched pixels
+        let textures: TextureBuffer<16> = TextureBuffer::new(1);
+        let uvs: UVBuffer<f32> = UVBuffer::new(4);
+        let primitives = PrimitiveBuffer::new(4);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+
+        for parallel in [false, true] {
+            let mut db = drawn_buffer();
+            db.begin_material_pass(&materials);
+            // set tt_FragCoord on every cell
+            for row in 0..2 {
+                for col in 0..3 {
+                    db.set_depth_content(
+                        row,
+                        col,
+                        0.5,
+                        Vec3::zeros(),
+                        Vec3::zeros(),
+                        Vec2::zeros(),
+                        Vec2::zeros(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        true,
+                        0.0,
+                        Vec2::zeros(),
+                    );
+                }
+            }
+            db.clear_canvas();
+            if parallel {
+                apply_material_on_parallel(
+                    &pool, &mut db, &materials, &textures, &uvs, &primitives,
+                );
+            } else {
+                apply_material_on(&mut db, &materials, &textures, &uvs, &primitives);
+            }
+            let cell = db.get_canvas_cell(1, 2);
+            assert_eq!(cell.front_color, Color::new(10, 20, 30, 255));
+            assert_eq!(cell.back_color, Color::new(40, 50, 60, 70));
+            assert_eq!(cell.glyph, 42, "parallel: {parallel}");
         }
     }
 }
@@ -1007,21 +1192,32 @@ mod test_ndc_to_screen_edge {
     #[test]
     fn edges_reach_one_past_the_last_cell_and_cell_indices_do_not() {
         let buffer = DrawBuffer::<2, f32>::new(8, 10, 10.0, false, true);
-        let low = buffer.ndc_to_screen_edge_with_clamp(&vec2(-1.0, -1.0));
-        let high = buffer.ndc_to_screen_edge_with_clamp(&vec2(1.0, 1.0));
+        let low = buffer.ndc_to_screen_edge(&vec2(-1.0, -1.0));
+        let high = buffer.ndc_to_screen_edge(&vec2(1.0, 1.0));
         // whatever the direction of the axes, the two corners span the whole grid
         assert_eq!(low.x.min(high.x), 0.0);
         assert_eq!(low.x.max(high.x), 10.0);
         assert_eq!(low.y.min(high.y), 0.0);
         assert_eq!(low.y.max(high.y), 8.0);
 
-        let far = buffer.ndc_to_screen_edge_with_clamp(&vec2(50.0, -50.0));
-        assert!(far.x <= 10.0 && far.y <= 8.0 && far.x >= 0.0 && far.y >= 0.0);
+        // corners outside of the view stay where they are
+        let far = buffer.ndc_to_screen_edge(&vec2(3.0, 3.0));
+        assert_eq!((far.x, far.y), (20.0, -8.0));
 
         let low = buffer.ndc_to_screen_floating_with_clamp(&vec2(-1.0, -1.0));
         let high = buffer.ndc_to_screen_floating_with_clamp(&vec2(1.0, 1.0));
         assert_eq!(low.x.max(high.x), 9.0);
         assert_eq!(low.y.max(high.y), 7.0);
+    }
+
+    #[test]
+    fn halves_round_the_same_way_on_both_sides_of_the_border() {
+        let buffer = DrawBuffer::<2, f32>::new(8, 8, 10.0, false, false);
+        // 8 cells: screen = (ndc + 1) * 4, exact in f32
+        let edge = |screen: f32| buffer.ndc_to_screen_edge(&vec2(screen / 4.0 - 1.0, 0.0)).x;
+        assert_eq!(edge(-2.5), -2.0);
+        assert_eq!(edge(-0.5), 0.0);
+        assert_eq!(edge(2.5), 3.0);
     }
 }
 

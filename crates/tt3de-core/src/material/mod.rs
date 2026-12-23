@@ -58,6 +58,12 @@ impl MaterialBuffer {
         self.current_size += 1;
         self.current_size - 1
     }
+    /// `true` when a shader of the buffer calls a TTSL ``tt_previous*`` function.
+    pub fn reads_previous_frame(&self) -> bool {
+        self.mats
+            .iter()
+            .any(|mat| matches!(mat, Material::Shader(shader) if shader.reads_previous_frame))
+    }
     pub fn set_material(&mut self, idx: usize, mat: Material) {
         self.mats[idx] = mat;
     }

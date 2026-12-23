@@ -82,6 +82,10 @@ mode stored on each texture slot.
 the pixels of a texture between two frames. The number of pixels must stay the same.
 It does not work on atlas and noise textures.
 
+The number of slots is fixed when the buffer is created. Adding a texture to a full
+buffer raises ``ValueError`` (``texture buffer is full (32 slots)``) and leaves the
+buffer unchanged. The same holds for text, atlas and noise textures.
+
 Text textures
 ~~~~~~~~~~~~~
 
