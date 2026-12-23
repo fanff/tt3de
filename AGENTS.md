@@ -42,7 +42,14 @@ uv run python scripts/dev_demo_bench.py demos/3d/<demo>.py
 
 It reports per-frame timing statistics and a per-phase breakdown (scene code, render stages, conversion to Textual). Options and how to read the report: [`source/demo_benchmark.md`](source/demo_benchmark.md).
 - **List the demo** in [`source/demo_gallery.md`](source/demo_gallery.md), and read that page before writing a new one.
-- **Look at the result without a terminal**: `scripts/dev_tt3de_screenshot.py --app demos/3d/<demo>.py:<AppClass> --time <seconds> -o out.svg` captures one frame at a chosen moment. Guide: [`source/demo_preview.md`](source/demo_preview.md).
+- **Look at the result without a terminal**: `scripts/dev_tt3de_screenshot.py --app demos/3d/<demo>.py:<AppClass> --time <seconds> -o artifacts/<name>.svg` captures one frame at a chosen moment. Guide: [`source/demo_preview.md`](source/demo_preview.md).
+
+## Scratch files: `artifacts/`
+
+- Put every temporary file of a work session in **`artifacts/`** at the repository root: screenshots (SVG, PNG), benchmark JSON, debug variants of a demo, throwaway scripts.
+- The folder is listed in `.gitignore`, so nothing in it is ever committed, and it can be deleted at any time. `scripts/dev_tt3de_screenshot.py` and `scripts/dev_demo_bench.py --json` create it when it is missing.
+- Use it to iterate: capture, look, change, capture again. Do not write such files next to the sources, in `source/`, or in `/tmp`.
+- A file that must be kept (for example a screenshot shown in the docs) does not belong there: see [Documentation](#documentation).
 
 ## Documentation
 

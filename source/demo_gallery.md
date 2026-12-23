@@ -43,6 +43,7 @@ a scene that already exists.
 | `3d/ttsl_planet.py` | A small solar system from one shader | TTSL, one shader for several materials, `tt_Time`, `LightBuffer`, half block, glyph points, orbiting camera | none |
 | `3d/ringed_planet.py` | A gas giant with rings and eclipses | TTSL, analytic shadows, smooth sphere normals, transparency, `LightBuffer` | none |
 | `3d/lantern_lake.py` | Lanterns rising over a lake that mirrors them | TTSL, procedural sky, transparency, `LightBuffer`, `tt_FragCoord` | none |
+| `3d/neon_drive.py` | An endless neon road towards a striped sunset | TTSL, three shaders through one helper, half block, reshaped cube prefab, `tt_ViewPos` fog, `LightBuffer` | none |
 
 ## Tools
 
@@ -64,4 +65,5 @@ a scene that already exists.
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
 | Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
 | Keyboard and mouse | `2d/mouse_pointer.py`, `3d/city_01.py` |
-| A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py` |
+| A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py`, `3d/neon_drive.py` |
+| A prefab reshaped into another mesh | `3d/neon_drive.py` (cube to pyramid), `3d/lantern_lake.py` |
