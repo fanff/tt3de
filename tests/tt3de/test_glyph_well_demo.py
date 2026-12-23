@@ -137,6 +137,7 @@ def test_every_enemy_and_the_ship_are_seen(demo, play):
             red = [c for c in picture(view) if c["f_r"] > 150 and c["f_g"] < 90]
             assert red, z
         plate = find_glyph_indices_py("=")
+        view.game.enemies, view.game.safe = [], 0.0
         for lane in range(demo.LANES):
             view.game.lane = lane
             step(1)
@@ -182,6 +183,27 @@ def test_keys_pause_and_attract_mode(demo, play):
         assert not view.game.over and view.game.wave == 1
         step(demo.IDLE + 1)
         assert view.auto
+
+    play(scenario)
+
+
+def test_the_ship_blinks_while_it_is_safe(demo, play):
+    async def scenario(pilot, view, step):
+        plate = find_glyph_indices_py("=")
+
+        def shades():
+            seen = set()
+            for _ in range(12):
+                step()
+                cells = [c for c in picture(view) if c["glyph"] == plate]
+                seen.add(max(c["b_g"] for c in cells))
+            return seen
+
+        await pilot.press("space")
+        view.game.next_in = 1e9
+        assert max(shades()) - min(shades()) < 10
+        view.game.safe = 9.0
+        assert max(shades()) - min(shades()) > 60
 
     play(scenario)
 
