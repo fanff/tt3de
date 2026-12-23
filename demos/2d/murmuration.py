@@ -170,7 +170,7 @@ class Murmuration(TT3DViewStandAlone):
             True,
             (*rgb, 255),
             (0, 0, 0, 0),
-            find_glyph_indices_py(glyph) % 256,
+            find_glyph_indices_py(glyph),
             blend_mode="alpha_blend",
             glyph_policy="replace_from_shader",
         )

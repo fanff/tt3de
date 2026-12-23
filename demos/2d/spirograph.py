@@ -104,7 +104,7 @@ def ink(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
 
 
 def glyph(char: str) -> int:
-    return find_glyph_indices_py(char) % 256  # the binding returns a signed byte
+    return find_glyph_indices_py(char)
 
 
 @dataclass

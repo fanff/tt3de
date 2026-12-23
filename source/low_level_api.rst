@@ -317,6 +317,10 @@ Matching helpers: ``set_shader_time``, ``set_shader_delta_time``,
 per-pixel inputs such as ``tt_FragCoord`` are written by the runtime each
 shaded cell.
 
+``tt_Resolution`` needs none of this: the renderer sets it to the size of the
+buffer it draws. Call ``set_shader_resolution`` only to give another value; the
+renderer then leaves it alone for this material.
+
 User-defined uniforms (any name other than the ``tt_*`` engine list) flow
 through the ``register_seed`` snapshot. ``demos/3d/ttsl_fog.py`` reuses one
 bytecode across three materials by cloning ``RegisterSettings``, calling

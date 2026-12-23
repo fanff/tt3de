@@ -14,7 +14,9 @@ use nalgebra_glm::Vec4;
 use super::super::texturebuffer::texture_buffer::TextureBuffer;
 use super::blend::{blend_front, BlendMode, GlyphPolicy};
 use crate::material::MaterialBuffer;
-use crate::material::{apply_material, bump_material_apply_generation_for_pass};
+use crate::material::{
+    apply_material, bump_material_apply_generation_for_pass, set_material_pass_resolution,
+};
 use crate::primitivbuffer::primitivbuffer::PrimitiveBuffer;
 use crate::texturebuffer::RGBA;
 use crate::vertexbuffer::uv_buffer::UVBuffer;
@@ -64,6 +66,7 @@ pub fn triangle_front_facing_submission_order_xy(
 /// - `node_id`: An identifier for the node, possibly in a scene graph or spatial partitioning structure.
 /// - `geometry_id`: An identifier for the geometry, which could refer to a specific geometric object or model.
 /// - `frag_pos`: Cell-center position in normalized device coordinates [-1, 1] (see [`DrawBuffer::cell_center_to_ndc`]).
+/// - `frag_coord`: Cell of the pixel as `(column, row)`, row 0 at the top (TTSL ``tt_FragCoord``).
 /// - `view_pos`: Interpolated fragment position in **view (eye) space** (Cartesian `vec3`); see TTSL ``tt_ViewPos``.
 /// - `front_facing`: Per-cell flag from rasterization; triangles use winding in projected screen space
 ///   (see [`triangle_front_facing_submission_order`]). Non-triangle paths use an engine-defined
@@ -77,6 +80,7 @@ pub struct PixInfo<InfoAccuracy: nalgebra_glm::Number> {
     pub uv: TVec2<InfoAccuracy>,
     pub uv_1: TVec2<InfoAccuracy>,
     pub frag_pos: Vec2,
+    pub frag_coord: Vec2,
     pub normal: Vec3,
     pub view_pos: Vec3,
     pub front_facing: bool,
@@ -100,6 +104,7 @@ impl<T: nalgebra_glm::Number> PixInfo<T> {
             uv: TVec2::zeros(),
             uv_1: TVec2::zeros(),
             frag_pos: Vec2::zeros(),
+            frag_coord: Vec2::zeros(),
             normal: Vec3::new(0.0, 0.0, 1.0),
             view_pos: Vec3::zeros(),
             front_facing: true,
@@ -232,6 +237,8 @@ mod test_frag_pos_ndc {
         );
         let p = db.get_pix_buffer_content_at_row_col(1, 2, 0);
         let expected = db.cell_center_to_ndc(2, 1);
+        // tt_FragCoord: (column, row)
+        assert_eq!(p.frag_coord, vec2(2.0, 1.0));
         assert!((p.frag_pos.x - expected.x).abs() < 1e-4);
         assert!((p.frag_pos.y - expected.y).abs() < 1e-4);
     }
@@ -647,6 +654,7 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         point_coord: Vec2,
     ) {
         let frag_pos_ndc = self.cell_center_to_ndc(col, row);
+        let frag_coord = vec2(col as f32, row as f32);
         let the_point = row * self.col_count + col;
         let mut the_layer = 0; // starting at layer 0
 
@@ -691,6 +699,7 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
                     pix_info_dest.uv = uv;
                     pix_info_dest.uv_1 = uv_1;
                     pix_info_dest.frag_pos = frag_pos_ndc;
+                    pix_info_dest.frag_coord = frag_coord;
 
                     return;
                 } else {
@@ -711,6 +720,7 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
                     pix_info_dest.uv = uv;
                     pix_info_dest.uv_1 = uv_1;
                     pix_info_dest.frag_pos = frag_pos_ndc;
+                    pix_info_dest.frag_coord = frag_coord;
 
                     return;
                 }
@@ -730,6 +740,7 @@ pub fn apply_material_on<const TEXTURESIZE: usize, const DEPTHLAYER: usize>(
     primitive_buffer: &PrimitiveBuffer,
 ) {
     bump_material_apply_generation_for_pass();
+    set_material_pass_resolution(draw_buffer.col_count, draw_buffer.row_count);
     for (depth_cell, canvascell) in draw_buffer
         .depthbuffer
         .iter()
@@ -784,6 +795,8 @@ pub fn apply_material_on_parallel<const TEXTURESIZE: usize, const DEPTHLAYER: us
             .par_chunks(chunk_size)
             .zip(canvas_sl.par_chunks_mut(chunk_size))
             .for_each(|(depth_chunk, canvas_chunk)| {
+                // per thread: each worker shades with its own register scratch
+                set_material_pass_resolution(col_count, row_count);
                 for (depth_cell, canvas_cell) in depth_chunk.iter().zip(canvas_chunk.iter_mut()) {
                     for depth_layer in (0..DEPTHLAYER).rev() {
                         let pixinfo = pixbuffer[depth_cell.pixinfo[depth_layer]];
@@ -845,6 +858,7 @@ pub fn apply_material_transparent_on<const TEXTURESIZE: usize, const DEPTHLAYER:
     primitive_buffer: &PrimitiveBuffer,
 ) {
     bump_material_apply_generation_for_pass();
+    set_material_pass_resolution(opaque_buffer.col_count, opaque_buffer.row_count);
     for idx in 0..transparent_buffer.depthbuffer.len() {
         let trans_cell = transparent_buffer.depthbuffer[idx];
         let opaque_depth = opaque_buffer.depthbuffer[idx].depth[0];

@@ -42,6 +42,9 @@ pub struct ShaderMaterial {
     /// Type and register of every named input of the shader (uniforms and built-ins),
     /// as listed by the compiled module. See [`ShaderMaterial::set_uniform`].
     pub uniforms: Arc<HashMap<String, (IrTy, usize)>>,
+    /// ``tt_Resolution`` is the size of the buffer being shaded, until the host gives a
+    /// value with [`ShaderMaterial::set_resolution_cells`]; that value is then kept.
+    pub resolution_from_host: bool,
 }
 
 /// A value for [`ShaderMaterial::set_uniform`].
@@ -213,6 +216,8 @@ impl Default for ShaderSeedRegisters {
 
 #[derive(Clone, Copy)]
 pub struct ShaderInputBinding {
+    /// Register for ``tt_FragCoord`` (``vec2``, column and row of the cell); default ``1``.
+    pub fragcoord_v2_reg: usize,
     pub uv_v2_reg: usize,
     pub uv1_v2_reg: usize,
     pub fragpos_v2_reg: usize,
@@ -258,6 +263,7 @@ impl Default for ShaderInputBinding {
         // i32 indices the allocator reserves (1..=3) so they cannot alias user temps.
         // `v3` bank: UV bridge uses 0–1; `tt_Normal` uses 2; `tt_ViewPos` uses 3.
         Self {
+            fragcoord_v2_reg: 1,
             uv_v2_reg: 2,
             uv1_v2_reg: 3,
             fragpos_v2_reg: 4,
@@ -293,6 +299,7 @@ pub(crate) fn write_per_pixel_inputs_to_registers<const DEPTHLAYER: usize>(
     regs.v2[bind.uv_v2_reg] = pixinfo.uv;
     regs.v2[bind.uv1_v2_reg] = pixinfo.uv_1;
     regs.v2[bind.fragpos_v2_reg] = pixinfo.frag_pos;
+    regs.v2[bind.fragcoord_v2_reg] = pixinfo.frag_coord;
     regs.v3[bind.uv_v3_reg] = vec3(pixinfo.uv.x, pixinfo.uv.y, 0.0);
     regs.v3[bind.uv1_v3_reg] = vec3(pixinfo.uv_1.x, pixinfo.uv_1.y, 0.0);
     regs.v3[bind.normal_v3_reg] = pixinfo.normal;
@@ -333,12 +340,18 @@ impl ShaderMaterial {
                     .reg
                     .map(|reg| (input.name.clone(), (input.ty, reg as usize)))
             })
-            .collect();
+            .collect::<HashMap<String, (IrTy, usize)>>();
+        // A shader that declares ``tt_Resolution`` gets it without any host call.
+        let mut input_binding = ShaderInputBinding::default();
+        if let Some(&(IrTy::V2, reg)) = uniforms.get("tt_Resolution") {
+            input_binding.resolution_v2_reg = Some(reg);
+        }
         Self {
             uniforms: Arc::new(uniforms),
+            resolution_from_host: false,
             compiled: Arc::new(compiled),
             seed_regs: ShaderSeedRegisters::default(),
-            input_binding: ShaderInputBinding::default(),
+            input_binding,
             default_glyph: None,
             blend_mode: BlendMode::Replace,
             glyph_policy: GlyphPolicy::PreserveExisting,
@@ -488,9 +501,11 @@ impl ShaderMaterial {
         }
     }
 
-    /// Writes ``tt_Resolution`` as ``(width_cells, height_cells)``. Non-positive components become ``1.0``
-    /// (engine default aspect until the host sets a real buffer size).
+    /// Writes ``tt_Resolution`` as ``(width_cells, height_cells)``. Non-positive components become ``1.0``.
+    /// Without this call the shader gets the size of the buffer being shaded; after it,
+    /// the given value is kept.
     pub fn set_resolution_cells(&mut self, width_cells: f32, height_cells: f32) {
+        self.resolution_from_host = true;
         let w = if width_cells > 0.0 { width_cells } else { 1.0 };
         let h = if height_cells > 0.0 {
             height_cells
@@ -540,6 +555,8 @@ struct ShaderRenderTls {
     apply_generation: u64,
     last_shader_bits: usize,
     last_material_id: usize,
+    /// Size in cells of the buffer this thread is shading (see [`set_pass_resolution`]).
+    resolution: Vec2,
     regs: Registers,
 }
 
@@ -549,6 +566,7 @@ impl ShaderRenderTls {
             apply_generation: u64::MAX,
             last_shader_bits: 0,
             last_material_id: usize::MAX,
+            resolution: vec2(1.0, 1.0),
             regs: Registers::new(),
         }
     }
@@ -565,6 +583,14 @@ impl ShaderRenderTls {
 
 thread_local! {
     static SHADER_RENDER_TLS: RefCell<ShaderRenderTls> = RefCell::new(ShaderRenderTls::new());
+}
+
+/// Size of the buffer the calling thread is about to shade: ``tt_Resolution`` for shaders
+/// whose host did not set one.
+pub(super) fn set_pass_resolution(col_count: usize, row_count: usize) {
+    SHADER_RENDER_TLS.with(|tls| {
+        tls.borrow_mut().resolution = vec2(col_count.max(1) as f32, row_count.max(1) as f32);
+    });
 }
 
 /// Clears the `(shader, material_id)` TLS fast-path key so the next [`ShaderMaterial::render_mat`]
@@ -606,8 +632,14 @@ impl<const TEXTURE_BUFFER_SIZE: usize, const DEPTHLAYER: usize>
             }
 
             let bind = self.input_binding;
+            let pass_resolution = t.resolution;
             let regs = &mut t.regs;
             write_per_pixel_inputs_to_registers(&bind, pixinfo, depth_cell, depth_layer, regs);
+            if !self.resolution_from_host {
+                if let Some(reg_id) = bind.resolution_v2_reg {
+                    regs.v2[reg_id] = pass_resolution;
+                }
+            }
 
             let lights = crate::lightbuffer::current_frame_lights()
                 .map(|b| b as &dyn crate::ttsl::TtslLightEnv);
@@ -724,6 +756,95 @@ mod tests {
         assert_eq!(shader.seed_regs.get_i32(9), 65);
         assert_eq!(shader.get_uniform("glyph"), Some(UniformValue::I32(65)));
         assert_eq!(shader.get_uniform("nope"), None);
+    }
+
+    /// A shader whose front color is
+    /// ``vec4(tt_Resolution.x, tt_Resolution.y, tt_FragCoord.x, tt_FragCoord.y) / 256``:
+    /// the color bytes of the cell are then the four values.
+    fn resolution_and_fragcoord_shader() -> ShaderMaterial {
+        let json = r#"{
+            "version": 1,
+            "entry": 0,
+            "inputs": [
+                {"name": "tt_FragCoord", "ty": "V2", "temp": 1, "reg": 1},
+                {"name": "tt_Resolution", "ty": "V2", "temp": 2, "reg": 9}
+            ],
+            "temps": {
+                "1": "V2", "2": "V2", "3": "F32", "4": "F32", "5": "F32", "6": "F32",
+                "7": "V4", "8": "I32", "9": "F32", "10": "V4"
+            },
+            "consts": [
+                {"id": 0, "ty": "I32", "value": [0]},
+                {"id": 1, "ty": "F32", "value": [256.0]}
+            ],
+            "blocks": [{
+                "id": 0,
+                "name": "entry",
+                "instrs": [
+                    {"op": "read_axis_x", "ty": "F32", "dst": 3, "src": [2]},
+                    {"op": "read_axis_y", "ty": "F32", "dst": 4, "src": [2]},
+                    {"op": "read_axis_x", "ty": "F32", "dst": 5, "src": [1]},
+                    {"op": "read_axis_y", "ty": "F32", "dst": 6, "src": [1]},
+                    {"op": "store_vec_from_scalar", "ty": "V4", "dst": 7, "src": [3, 4, 5, 6]},
+                    {"op": "load_const", "ty": "F32", "dst": 9, "imm": 1},
+                    {"op": "div", "ty": "V4", "dst": 10, "src": [7, 9]},
+                    {"op": "load_const", "ty": "I32", "dst": 8, "imm": 0},
+                    {"op": "ret", "src": [10, 10, 8]}
+                ]
+            }]
+        }"#;
+        ShaderMaterial::from_ssa_json(json).expect("shader compiles")
+    }
+
+    /// Shade one cell as a new material pass would, and return its front color bytes.
+    fn shade_cell(shader: &ShaderMaterial, pixinfo: &PixInfo<f32>) -> (u8, u8, u8, u8) {
+        let depth_cell: DepthBufferCell<f32, 2> = DepthBufferCell::new();
+        let primitive_element = PrimitiveElements::Triangle3D(PTriangle3D::zero());
+        let texture_buffer: TextureBuffer<16> = TextureBuffer::new(1);
+        let uv_buffer: UVBuffer<f32> = UVBuffer::new(4);
+        super::test_only_force_tls_shader_cache_miss();
+        let mut cell = CanvasCell::default();
+        shader.render_mat(
+            &mut cell,
+            &depth_cell,
+            0,
+            pixinfo,
+            &primitive_element,
+            &texture_buffer,
+            &uv_buffer,
+        );
+        let c = cell.front_color;
+        (c.r, c.g, c.b, c.a)
+    }
+
+    #[test]
+    fn test_resolution_register_is_found_by_name() {
+        let shader = resolution_and_fragcoord_shader();
+        assert_eq!(shader.input_binding.resolution_v2_reg, Some(9));
+        assert!(!shader.resolution_from_host);
+    }
+
+    #[test]
+    fn test_frag_coord_is_written_from_the_pixel() {
+        let shader = resolution_and_fragcoord_shader();
+        let mut pixinfo = PixInfo::new();
+        pixinfo.frag_coord = vec2(7.0, 3.0);
+        let (_, _, col, row) = shade_cell(&shader, &pixinfo);
+        assert_eq!((col, row), (7, 3));
+    }
+
+    #[test]
+    fn test_resolution_is_the_pass_size_until_the_host_sets_one() {
+        let mut shader = resolution_and_fragcoord_shader();
+        let pixinfo = PixInfo::new();
+
+        super::set_pass_resolution(80, 24);
+        let (width, height, _, _) = shade_cell(&shader, &pixinfo);
+        assert_eq!((width, height), (80, 24));
+
+        shader.set_resolution_cells(50.0, 10.0);
+        let (width, height, _, _) = shade_cell(&shader, &pixinfo);
+        assert_eq!((width, height), (50, 10));
     }
 
     #[test]

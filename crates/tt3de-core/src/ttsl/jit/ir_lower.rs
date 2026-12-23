@@ -439,6 +439,7 @@ impl IrLowerCx<'_, '_> {
             "read_axis_z" => self.read_axis(instr, 2),
             "read_axis_w" => self.read_axis(instr, 3),
             "store_vec_from_scalar" => self.store_vec_from_scalar(instr),
+            "to_int" => self.to_int(instr),
             "tt_texture" => self.tt_texture(instr),
             "tt_lightCount" => self.tt_light_count(instr),
             "tt_lightType" => {
@@ -674,6 +675,15 @@ impl IrLowerCx<'_, '_> {
         let z = self.builder.ins().load(types::F32, mem_flags(), ptr, 8);
         let w = self.builder.ins().load(types::F32, mem_flags(), ptr, 12);
         self.def_temp(dst, &[x, y, z, w])?;
+        Ok(false)
+    }
+
+    /// ``int(x)``: float to int toward zero; out of range values saturate and NaN gives 0.
+    fn to_int(&mut self, instr: &SsaInstr) -> Result<bool, JitError> {
+        let dst = dst_of(instr)?;
+        let x = scalar(self.use_temp(src1(instr)?)?)?;
+        let val = self.builder.ins().fcvt_to_sint_sat(types::I32, x);
+        self.def_temp(dst, &[val])?;
         Ok(false)
     }
 

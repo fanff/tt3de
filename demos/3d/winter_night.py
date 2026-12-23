@@ -234,7 +234,7 @@ class WinterNight(DualRenderingView):
         """Colored glyph drawn over the scene: the cell keeps its background color."""
         rgba = (*(int(c * 255) for c in color), 255)
         # Glyphs of the upper half of the table come back negative: wrap to 0..255.
-        index = find_glyph_indices_py(glyph) % 256
+        index = find_glyph_indices_py(glyph)
         # Write the front color and the glyph only (front, back, glyph = True, False, True).
         cell = materials.StaticColorPy(
             True, False, True, rgba, (0, 0, 0, 0), index, *OVERLAY
