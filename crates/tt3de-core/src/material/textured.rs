@@ -4,7 +4,7 @@ use crate::{
     drawbuffer::{
         blend::{BlendMode, GlyphPolicy},
         drawbuffer::{CanvasCell, Color, DepthBufferCell, PixInfo},
-        glyphset::HALF_UPPER_BLOCK,
+        glyphset::{HALF_UPPER_BLOCK, SPACE},
     },
     primitivbuffer::primitivbuffer::PrimitiveElements,
     texturebuffer::{
@@ -66,6 +66,47 @@ impl BaseTexture {
             glyph_policy,
         }
     }
+
+    /// Draw one character of a text texture: its glyph index is the alpha of the texel.
+    ///
+    /// A space leaves the cell as it is. When the color comes from the same texture, its
+    /// alpha is a glyph index and not an opacity, so the color is opaque.
+    fn render_glyph_from_alpha<const TEXTURE_BUFFER_SIZE: usize>(
+        &self,
+        cell: &mut CanvasCell,
+        pixinfo: &PixInfo<f32>,
+        texture_buffer: &TextureBuffer<TEXTURE_BUFFER_SIZE>,
+    ) {
+        let pick_uv = |uv_0: bool| if uv_0 { pixinfo.uv } else { pixinfo.uv_1 };
+        let glyph_texel = texture_buffer.get_rgba_at_v(
+            self.glyph_texture_idx,
+            &pick_uv(self.glyph_uv_0),
+            self.glyph_texture_subid,
+        );
+        let glyph = self.to_glyph_method.to_glyph_index(&glyph_texel);
+        if glyph == SPACE {
+            return;
+        }
+        cell.glyph = glyph;
+
+        let albedo = |uv_0: bool| {
+            let mut color = texture_buffer.get_rgba_at_v(
+                self.albedo_texture_idx,
+                &pick_uv(uv_0),
+                self.albedo_texture_subid,
+            );
+            if self.albedo_texture_idx == self.glyph_texture_idx {
+                color.a = 255;
+            }
+            color
+        };
+        if self.front {
+            blend_color_to_cell_single(&mut cell.front_color, &albedo(self.front_uv_0));
+        }
+        if self.back {
+            blend_color_to_cell_single(&mut cell.back_color, &albedo(self.back_uv_0));
+        }
+    }
 }
 impl<const TEXTURE_BUFFER_SIZE: usize, const DEPTHLAYER: usize>
     RenderMaterial<TEXTURE_BUFFER_SIZE, DEPTHLAYER> for BaseTexture
@@ -95,6 +136,10 @@ impl<const TEXTURE_BUFFER_SIZE: usize, const DEPTHLAYER: usize>
                 ToGlyphMethod::Static(glyphidx) => {
                     //cell.glyph = glyphidx;
                     applyied_glyph = Some(glyphidx);
+                }
+                ToGlyphMethod::FromAlpha => {
+                    self.render_glyph_from_alpha(cell, pixinfo, texture_buffer);
+                    return;
                 }
                 _ => {
                     let texture_color = texture_buffer.get_rgba_at_v(
@@ -420,5 +465,60 @@ mod tests {
         assert_eq!(canvas_cell_c.glyph, glyph_idx);
         assert_eq!(canvas_cell_c.front_color, Color::new(40, 0, 0, 255));
         assert_eq!(canvas_cell_c.back_color, Color::new(40, 0, 0, 255));
+    }
+
+    #[test]
+    fn glyph_from_alpha_draws_the_texel_and_skips_spaces() {
+        // 1x1 texture whose alpha is the glyph index
+        let render = |glyph: u8| {
+            let mut texture_buffer: TextureBuffer<256> = TextureBuffer::new(1);
+            texture_buffer.add_texture_from_iter(
+                1,
+                1,
+                vec![RGBA::new(10, 20, 30, glyph)],
+                false,
+                false,
+                FilterMode::Nearest,
+            );
+            let material = BaseTexture::new(
+                0,
+                0,
+                0,
+                0,
+                true,
+                false,
+                true,
+                true,
+                true,
+                true,
+                ToGlyphMethod::FromAlpha,
+                BlendMode::Replace,
+                GlyphPolicy::PreserveExisting,
+            );
+            let mut cell = CanvasCell::new(Color::new(1, 1, 1, 255), Color::new(2, 2, 2, 255), 7);
+            material.render_mat(
+                &mut cell,
+                &DepthBufferCell::<f32, 2>::new(),
+                0,
+                &PixInfo::new(),
+                &PrimitiveElements::Triangle3D(PTriangle3D::zero()),
+                &texture_buffer,
+                &UVBuffer::new(1),
+            );
+            cell
+        };
+
+        // 0 is '!', a glyph like the others; so is the half block
+        for glyph in [0, 42, HALF_UPPER_BLOCK, 230] {
+            let cell = render(glyph);
+            assert_eq!(cell.glyph, glyph);
+            assert_eq!(cell.front_color, Color::new(10, 20, 30, 255));
+            assert_eq!(cell.back_color, Color::new(2, 2, 2, 255));
+        }
+
+        let cell = render(SPACE);
+        assert_eq!(cell.glyph, 7);
+        assert_eq!(cell.front_color, Color::new(1, 1, 1, 255));
+        assert_eq!(cell.back_color, Color::new(2, 2, 2, 255));
     }
 }

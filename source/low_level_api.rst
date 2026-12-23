@@ -77,6 +77,62 @@ The same option applies to ``add_atlas_texture_from_iter``. Invalid values raise
 ``ValueError``. Sampling from materials and from TTSL ``tt_texture`` follows the
 mode stored on each texture slot.
 
+``pixels`` is a list of ``(r, g, b)`` or ``(r, g, b, a)`` tuples, or a ``bytes`` /
+``bytearray`` with 4 bytes (RGBA) per pixel. ``update_texture(idx, pixels)`` replaces
+the pixels of a texture between two frames. The number of pixels must stay the same.
+It does not work on atlas and noise textures.
+
+Text textures
+~~~~~~~~~~~~~
+
+``add_text_texture(lines)`` stores text in a texture, one texel per character. The
+alpha of a texel is the index of its glyph and the rgb is its color. The first line is
+the first row of the texture (``v = 0``). Short lines are padded with spaces.
+
+To draw it without a shader, use a ``BaseTexturePy`` material with
+``ToGlyphMethodPyFromAlpha``:
+
+.. code-block:: python
+
+    from pyglm import glm
+    from tt3de.tt3de import materials, toglyphmethod
+    from tt3de.tt_2dnodes import TT2DUnitSquare
+
+    text = self.rc.texture_buffer.add_text_texture(
+        ["╭────╮", "│ hi │", "╰────╯"],
+        colors=[(90, 90, 90), (255, 200, 0), (90, 90, 90)],  # one per line
+    )
+    material = self.rc.material_buffer.add_base_texture(
+        materials.BaseTexturePy(
+            albedo_texture_idx=text,
+            glyph_texture_idx=text,
+            back=False,
+            glyph_method=toglyphmethod.ToGlyphMethodPyFromAlpha(),
+            blend_mode="alpha_blend",
+            glyph_policy="replace_from_shader",
+        )
+    )
+    square = TT2DUnitSquare(
+        # v grows upwards on this square: a negative height puts the first line on top
+        transform=glm.scale(glm.vec3(1.0, -1.0, 1.0)),
+        material_id=material,
+        centered=True,
+    )
+    square.transparent = True  # what is behind shows through the spaces
+
+    # later, between two frames
+    self.rc.texture_buffer.update_text_texture(text, ["", "  bye"])
+
+- A space leaves the cell as it is. On an opaque node this is the cleared canvas, so
+  set ``transparent`` to see what is behind. The ``blend_mode`` and ``glyph_policy``
+  above are needed for a transparent node, and have no effect on an opaque one.
+- Every other glyph is drawn, also glyph 0, which is ``!``.
+- Keep ``back=False``: with ``back=True`` the background gets the color of the text.
+- The text is sampled like any texture. For one character per cell, the shape must
+  cover as many cells as the text has characters.
+- ``update_text_texture`` keeps the size of the texture. Smaller text is padded with
+  spaces, larger text raises ``ValueError``.
+
 
 Light Buffer
 ^^^^^^^^^^^^
@@ -352,9 +408,11 @@ glyph-source sample. The Python wrapper currently exposes:
   ``demos/3d/city_01.py``, ``demos/3d/city_02.py``).
 - ``toglyphmethod.ToGlyphMethodPyMap4Luminance((g0, g1, g2, g3))`` — sample
   the glyph texture, compute luminance, and map to one of four buckets.
+- ``toglyphmethod.ToGlyphMethodPyFromAlpha()`` — the alpha of the glyph texture is
+  the glyph index. See `Text textures`_.
 
-The Rust side defines additional ``ToGlyphMethod`` variants (``FromAlpha``,
-``Map4Color``) that are not yet bound from Python.
+The Rust side defines an additional ``ToGlyphMethod`` variant (``Map4Color``) that
+is not yet bound from Python.
 
 
 Overall Pipeline Flow

@@ -2,6 +2,7 @@ pub mod noise_texture;
 use noise_texture::*;
 pub mod atlas_texture;
 use atlas_texture::*;
+pub mod text_texture;
 pub mod texture_buffer;
 
 pub mod toglyph_methods;

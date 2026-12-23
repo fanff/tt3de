@@ -29,6 +29,14 @@ class ToGlyphMethodPyStatic(ToGlyphMethodPy):
 
     def __init__(self, glyph_idx: int) -> "ToGlyphMethodPyStatic": ...
 
+class ToGlyphMethodPyFromAlpha(ToGlyphMethodPy):
+    """
+    The alpha of the glyph texture is the glyph index, as in a texture made with
+    ``TextureBufferPy.add_text_texture``. A space leaves the cell untouched.
+    """
+
+    def __init__(self) -> "ToGlyphMethodPyFromAlpha": ...
+
 class ToGlyphMethodPyMap4Luminance(ToGlyphMethodPy):
     glyph_idx: tuple[int, int, int, int]
     # glyph_set: (u8, u8, u8, u8)
