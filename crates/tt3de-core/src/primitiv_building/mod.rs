@@ -60,6 +60,8 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
     for geometry_id in 1..geombuffer.current_size {
         let geom_element = geombuffer.content.get(geometry_id).unwrap();
         match geom_element {
+            // slot of a removed geometry
+            crate::geombuffer::GeomElement::Empty => {}
             crate::geombuffer::GeomElement::Rect2D(p) => {
                 let model_matrix = transform_pack.get_node_transform(p.geom_ref.node_id);
                 let view_matrix = &transform_pack.view_matrix_2d;
@@ -87,10 +89,23 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
                     let bottom_right = cb.0 .1;
                     let uv_start = cb.1 .0;
                     let uv_end = cb.1 .1;
-                    let in_screen_space_tl =
-                        drawbuffer.ndc_to_screen_floating_with_clamp(&top_left.xy());
-                    let in_screen_space_br =
-                        drawbuffer.ndc_to_screen_floating_with_clamp(&bottom_right.xy());
+                    let mut in_screen_space_tl =
+                        drawbuffer.ndc_to_screen_edge_with_clamp(&top_left.xy());
+                    let mut in_screen_space_br =
+                        drawbuffer.ndc_to_screen_edge_with_clamp(&bottom_right.xy());
+                    let (mut uv_start, mut uv_end) = (uv_start, uv_end);
+                    // The rasterizer fills from the smaller to the larger row and column.
+                    // On screen the two corners can come in the other order: rows grow
+                    // downwards while the y of the scene grows upwards, and the camera
+                    // can flip either axis.
+                    if in_screen_space_tl.x > in_screen_space_br.x {
+                        std::mem::swap(&mut in_screen_space_tl.x, &mut in_screen_space_br.x);
+                        std::mem::swap(&mut uv_start.x, &mut uv_end.x);
+                    }
+                    if in_screen_space_tl.y > in_screen_space_br.y {
+                        std::mem::swap(&mut in_screen_space_tl.y, &mut in_screen_space_br.y);
+                        std::mem::swap(&mut uv_start.y, &mut uv_end.y);
+                    }
                     let top_left_vertex = Vertex::new(
                         Vec4::new(
                             in_screen_space_tl.x,
@@ -286,9 +301,9 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
 
                     for (t, uvs, _view_pos) in output_buffer.iter() {
                         // convert from ndc to screen space
-                        let point_a = drawbuffer.ndc_to_screen_floating_with_clamp(&t[0].xy());
-                        let point_b = drawbuffer.ndc_to_screen_floating_with_clamp(&t[1].xy());
-                        let point_c = drawbuffer.ndc_to_screen_floating_with_clamp(&t[2].xy());
+                        let point_a = drawbuffer.ndc_to_screen_edge_with_clamp(&t[0].xy());
+                        let point_b = drawbuffer.ndc_to_screen_edge_with_clamp(&t[1].xy());
+                        let point_c = drawbuffer.ndc_to_screen_edge_with_clamp(&t[2].xy());
 
                         let pa_pos = vec4(point_a.x, point_a.y, t[0].z, t[0].w);
                         let pb_pos = vec4(point_b.x, point_b.y, t[1].z, t[1].w);

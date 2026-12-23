@@ -538,8 +538,26 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         sumoftwovec.component_mul_assign(&self.half_size);
         sumoftwovec
     }
-    /// Converts a normalized device coordinate (NDC) to a screen coordinate. (col, row)
-    /// This does apply clamping to the screen boundaries.
+    /// Converts a normalized device coordinate (NDC) to the edge of a cell: the corner of
+    /// a filled shape (triangle, rectangle), rounded to the cell grid.
+    ///
+    /// Edges go from `0` to `col_count` / `row_count` included: a shape that reaches the
+    /// right or bottom border of the view has its corner *after* the last cell, so the
+    /// rasterizer, which fills the cells whose center is inside the shape, fills that cell.
+    /// [`Self::ndc_to_screen_floating_with_clamp`] is for cell indices and stops one before.
+    pub fn ndc_to_screen_edge_with_clamp(&self, v: &Vec2) -> Vec2 {
+        let as_screen = self.ndc_to_screen_floating(v);
+
+        clamp_vec(
+            &round(&as_screen),
+            &Vec2::zeros(),
+            &vec2(self.col_count as f32, self.row_count as f32),
+        )
+    }
+
+    /// Converts a normalized device coordinate (NDC) to the index of a cell (col, row),
+    /// for points and line ends.
+    /// This does apply clamping to the screen boundaries: the last cell is `count - 1`.
     pub fn ndc_to_screen_floating_with_clamp(&self, v: &Vec2) -> Vec2 {
         let as_screen = self.ndc_to_screen_floating(v);
 
@@ -910,5 +928,32 @@ mod test_transparent_composite {
         assert_eq!(dst.front_color, Color::new(0, 255, 0, 255));
         assert_eq!(dst.back_color, Color::new(0, 0, 0, 255));
         assert_eq!(dst.glyph, 219);
+    }
+}
+
+#[cfg(test)]
+mod test_ndc_to_screen_edge {
+    use nalgebra_glm::vec2;
+
+    use super::DrawBuffer;
+
+    #[test]
+    fn edges_reach_one_past_the_last_cell_and_cell_indices_do_not() {
+        let buffer = DrawBuffer::<2, f32>::new(8, 10, 10.0, false, true);
+        let low = buffer.ndc_to_screen_edge_with_clamp(&vec2(-1.0, -1.0));
+        let high = buffer.ndc_to_screen_edge_with_clamp(&vec2(1.0, 1.0));
+        // whatever the direction of the axes, the two corners span the whole grid
+        assert_eq!(low.x.min(high.x), 0.0);
+        assert_eq!(low.x.max(high.x), 10.0);
+        assert_eq!(low.y.min(high.y), 0.0);
+        assert_eq!(low.y.max(high.y), 8.0);
+
+        let far = buffer.ndc_to_screen_edge_with_clamp(&vec2(50.0, -50.0));
+        assert!(far.x <= 10.0 && far.y <= 8.0 && far.x >= 0.0 && far.y >= 0.0);
+
+        let low = buffer.ndc_to_screen_floating_with_clamp(&vec2(-1.0, -1.0));
+        let high = buffer.ndc_to_screen_floating_with_clamp(&vec2(1.0, 1.0));
+        assert_eq!(low.x.max(high.x), 9.0);
+        assert_eq!(low.y.max(high.y), 7.0);
     }
 }
