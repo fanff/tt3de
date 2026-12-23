@@ -332,6 +332,28 @@ impl DrawingBufferPy {
             .set_canvas_content(row, col, frontc, backc, glyph)
     }
 
+    /// Write `text` on the canvas from the cell (`row`, `col`); see `DrawBuffer::draw_text`.
+    /// Colors are `(r, g, b)` or `(r, g, b, a)`. Returns the number of cells written.
+    #[pyo3(
+        signature = (row, col, text, front=vec![255, 255, 255], back=None, skip_spaces=false),
+        text_signature = "($self, row, col, text, front=(255, 255, 255), back=None, skip_spaces=False)"
+    )]
+    fn draw_text(
+        &mut self,
+        row: i64,
+        col: i64,
+        text: &str,
+        front: Vec<u8>,
+        back: Option<Vec<u8>>,
+        skip_spaces: bool,
+    ) -> PyResult<usize> {
+        let front = color_from_channels(&front)?;
+        let back = back.as_deref().map(color_from_channels).transpose()?;
+        self.opaque_db
+            .draw_text(row, col, text, front, back, skip_spaces)
+            .map_err(unknown_glyph_error)
+    }
+
     fn get_canvas_cell(&self, py: Python, r: usize, c: usize) -> Py<PyDict> {
         let cell = self.opaque_db.get_canvas_cell(r, c);
         let dict = PyDict::new(py); // this will be super slow
@@ -500,12 +522,26 @@ impl DrawingBufferPy {
     }
 }
 
+fn unknown_glyph_error(glyph: char) -> PyErr {
+    PyValueError::new_err(format!(
+        "{glyph:?} is not in the glyph table (see get_glyph_set())"
+    ))
+}
+
+/// `(r, g, b)` is opaque; `(r, g, b, a)` is taken as is.
+fn color_from_channels(channels: &[u8]) -> PyResult<Color> {
+    match *channels {
+        [r, g, b] => Ok(Color::new(r, g, b, 255)),
+        [r, g, b, a] => Ok(Color::new(r, g, b, a)),
+        _ => Err(PyValueError::new_err(format!(
+            "a color is (r, g, b) or (r, g, b, a), got {} values",
+            channels.len()
+        ))),
+    }
+}
+
 fn glyph_index_or_error(glyph: char) -> PyResult<u8> {
-    find_glyph_index(glyph).ok_or_else(|| {
-        PyValueError::new_err(format!(
-            "{glyph:?} is not in the glyph table (see get_glyph_set())"
-        ))
-    })
+    find_glyph_index(glyph).ok_or_else(|| unknown_glyph_error(glyph))
 }
 
 /// Index of a character in the glyph table, from 0 to 255.

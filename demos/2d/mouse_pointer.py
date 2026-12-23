@@ -71,7 +71,7 @@ class MousePointerView(TT3DViewStandAlone):
         self._place_pointer()
 
     def post_render_step(self) -> None:
-        pass
+        self.rc.draw_text(self.rc.height - 1, 1, "click: arrow / cross", (150, 150, 150))
 
     async def on_event(self, event: events.Event) -> None:
         await super().on_event(event)

@@ -106,6 +106,23 @@ class RustRenderContext:
     def clear_canvas(self):
         self.drawing_buffer.hard_clear(1000.0)
 
+    def draw_text(
+        self,
+        row: int,
+        col: int,
+        text: str,
+        front=(255, 255, 255),
+        back=None,
+        skip_spaces: bool = False,
+    ) -> int:
+        """
+        Write text over the rendered picture; call it after ``render``, for example in
+        ``post_render_step``.
+
+        See ``DrawingBufferPy.draw_text``.
+        """
+        return self.drawing_buffer.draw_text(row, col, text, front, back, skip_spaces)
+
     def render(self, camera: GLMCamera):
         self.transform_buffer.set_view_matrix_glm(camera.view_matrix_2D)
 
