@@ -23,6 +23,7 @@ a scene that already exists.
 | `2d/concentric_waves.py` | Water ripples drawn with glyphs | TTSL, `tt_Time`, glyph chosen by the shader | none |
 | `2d/bouncing_clock.py` | A digital clock bouncing around the view | `RasterFont`, transparency | font sheet in `models/` |
 | `2d/mouse_pointer.py` | A sprite that follows the mouse | `RasterFont`, transparency, `on_event` | font sheet in `models/` |
+| `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water, with a finale every 20 seconds | TTSL, `TT2DPoints` scaled by their transform, `TT2DLines` trails, `TT2DPolygon` discs, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block, 7-bit color | none |
 
 ## 3D
 
@@ -64,7 +65,8 @@ a scene that already exists.
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py`, `3d/dust.py` (switch with `m`) |
-| The shader choosing the glyph | `2d/concentric_waves.py`, `3d/ttsl_fog_glyph_shadows.py` |
+| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py` |
+| A complete 2D scene | `2d/fireworks.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
 | Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
 | Lighting a loaded, textured model | `3d/dust.py` |
