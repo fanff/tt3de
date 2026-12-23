@@ -41,6 +41,7 @@ a scene that already exists.
 | `2d/glyph_rain.py` | Falling characters that develop a picture or decode a text, then wash it away; the mouse is a lens through the rain, `space` goes to the next page, `c` and `m` change the characters and the tones | TTSL, glyph computed from families that sit side by side in the glyph table, tone ramp and text read from textures (`add_text_texture`, `tt_texel`), pages changed through `int` uniforms, `tt_Resolution`, 7-bit color, `on_event` (keys and mouse) | none |
 | `2d/pipes.py` | Pipes grow, turn and fill the screen; the shader works out each corner from the neighbor cells; `g` switches between ASCII and box-drawing characters, `p` runs water, scroll below zero shrinks the pipes | TTSL, junction table (16 glyphs per character set), neighbor cells read with `tt_texel` in a loop, `int` arithmetic, a layout texture replaced with `update_texture`, `on_event` (keys and mouse) | none |
 | `2d/tide_tank.py` | A tank of water you throw stones into: the waves bounce off the walls and carry a paper boat, and the surface moves in eighths of a cell; `w` wind, `t` tide, `b` compares with full blocks | TTSL, partial block glyphs computed with `int` arithmetic, front and back colors in one cell, heights written in a one-row texture each frame with `update_texture`, a bottom bent by the slope of the water, text and meters drawn over the picture with `draw_text`, `on_event` (keys, click, drag) | none |
+| `2d/orrery.py` | A clockwork solar system drawn with quadrant blocks, four dots per cell, with a divider to drag that shows the one-dot version; a click follows a planet from close by, `[` and `]` change the speed of the clock | TTSL, four samples per cell turned into two colors, a mask and a glyph read with `tt_texel`, `for` over uniform arrays (`vec4`, `vec3`), lit side and trails worked out in the shader, names drawn with `draw_text`, `on_event` (drag, scroll, click, keys) | none |
 
 ## 3D
 
@@ -87,6 +88,7 @@ a scene that already exists.
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
 | Uniforms changed while the scene runs | `2d/clockwork.py`, `2d/dune_caravan.py`, `2d/wind_map.py` (an array) |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
+| Four dots per cell in 2D, with the quadrant blocks | `2d/orrery.py` |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
 | Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `2d/glyph_rain.py` (computed), `3d/glyph_lens.py` (from a texture), `2d/pipes.py` (from the neighbor cells) |
