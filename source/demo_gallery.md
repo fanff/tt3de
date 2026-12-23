@@ -36,6 +36,7 @@ a scene that already exists.
 | `2d/dune_caravan.py` | A camel caravan crossing a layered desert you travel through: arrows or drag move, the wheel zooms, `m` changes the scale mode, `t` the time of day | 2D camera position, zoom and scale modes, parallax layers in one TTSL shader, many uniforms set every frame with `set_shader_uniform`, transparency, distance-field texture made in code, half block, `on_event` (mouse and keys) | none |
 | `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water, with a finale every 20 seconds | TTSL, `TT2DPoints` scaled by their transform, `TT2DLines` trails, `TT2DPolygon` discs, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block, 7-bit color | none |
 | `2d/wind_map.py` | A wind map drawn with strokes that follow the flow: a whirl follows the mouse, a click pins it, the wheel changes its strength, `g` changes the stroke family, `space` holds the weather | TTSL, glyph read from a direction table (`tt_texel`, `int(x)`), `for` over a uniform array of twelve whirls set every frame, dashes made of noise averaged along the flow, table changed at run time through an `int` uniform, nodes added and removed at run time, `on_event` (mouse and keys) | none |
+| `2d/dungeon_torch.py` | A roguelike map lit by the torch you carry: walls and pillars cast shadows, a click moves a second light, doors open, explored places stay dimly drawn, the torch burns down; the hero walks alone until the first key | TTSL, map in a texture (`tt_texel`), shadows of two lights walked in the shader, look table (tile, light) to (glyph, color), `update_texture` for doors and explored cells, map and table changed through `int` uniforms, nodes added and removed at run time, `draw_text`, `on_event` (keys and mouse) | none |
 
 ## 3D
 
@@ -83,10 +84,12 @@ a scene that already exists.
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `3d/glyph_lens.py` (from a texture) |
 | Text over the scene, a footer, a small game | `3d/glyph_lens.py` |
 | Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
+| Shadows computed in a shader, a map in a texture | `2d/dungeon_torch.py` |
+| Text over the picture (`draw_text`) | `2d/dungeon_torch.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
 | Many moving nodes | `2d/murmuration.py` |
-| Nodes added and removed while the scene runs | `2d/wind_map.py` |
+| Nodes added and removed while the scene runs | `2d/wind_map.py`, `2d/dungeon_torch.py` |
 | A node hierarchy in motion | `2d/clockwork.py` |
 | A complete 2D scene | `2d/fireworks.py`, `2d/dune_caravan.py`, `2d/murmuration.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
