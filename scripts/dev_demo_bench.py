@@ -45,6 +45,7 @@ from textual.geometry import Region
 from textual.widget import Widget
 
 import tt3de.render_context_rust as rc_module
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.textual_standalone import TT3DViewStandAlone
 
 
@@ -362,6 +363,7 @@ async def run_benchmark(
     warmup: int,
     dt: float | None,
     progress: bool,
+    single: bool = False,
 ) -> RunResult:
     app = BenchHostApp(demo.factory)
     async with app.run_test(size=size, tooltips=False) as pilot:
@@ -377,6 +379,12 @@ async def run_benchmark(
             raise SystemExit(
                 f"{demo.label}: no laid-out TT3DViewStandAlone found at {size[0]}x{size[1]}."
             )
+        if single:
+            if not isinstance(view, DualRenderingView):
+                raise SystemExit(
+                    f"{demo.label}: --single needs a view with a rendering switch."
+                )
+            view.set_double_rendering(False)
         view.auto_refresh = None  # the benchmark drives the frames itself
 
         target_dt = view.target_dt
@@ -671,6 +679,11 @@ def main(argv: list[str] | None = None) -> int:
         help="TT3DViewStandAlone class to run when the file defines several.",
     )
     parser.add_argument(
+        "--single",
+        action="store_true",
+        help="Measure single rendering, for a demo with a rendering switch.",
+    )
+    parser.add_argument(
         "--top", type=int, default=5, help="Slowest frames to list (default 5)."
     )
     parser.add_argument(
@@ -699,6 +712,7 @@ def main(argv: list[str] | None = None) -> int:
                 ns.warmup,
                 ns.dt,
                 progress=sys.stderr.isatty(),
+                single=ns.single,
             )
         )
         results.append(result)

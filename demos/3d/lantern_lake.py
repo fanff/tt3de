@@ -9,6 +9,9 @@ Everything is procedural (no texture, no model file). It combines:
   water, and seen through an alpha-blended water quad (transparent pass);
 - one ``LightBuffer`` point light per lantern, summed in the water shader.
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/lantern_lake.py
 """
@@ -20,7 +23,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Header
 
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
@@ -38,16 +41,28 @@ PAPER_COLORS = [
 def unroll(body: str, count: int) -> str:
     """Repeat shader lines ``count`` times, replacing ``@`` with the index.
 
-    ``count=2`` shades the upper then the lower half of the cell, since
-    ``tt_TexCoord@`` becomes ``tt_TexCoord0`` / ``tt_TexCoord1``.
+    With ``count=2``, ``tt_TexCoord@`` becomes ``tt_TexCoord0`` (upper half of the
+    cell) then ``tt_TexCoord1`` (lower half).
     """
     return "".join(body.replace("@", str(i)) for i in range(count))
 
 
+def shader_source(src: tuple[str, str], samples: int) -> str:
+    """TTSL source of a (head, body) shader taking 1 or 2 samples per cell.
+
+    The head runs once per cell and the body once per sample. With a single
+    sample, both colors of the cell are the same.
+    """
+    head, body = src
+    a, b = "rgb0", f"rgb{samples - 1}"
+    return f"""{head}{unroll(body, samples)}
+    return (vec4({a}.x, {a}.y, {a}.z, 1.0), vec4({b}.x, {b}.y, {b}.z, 1.0), 0)
+"""
+
+
 SKY_SRC = (
-    "def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:"
-    + unroll(
-        """
+    "def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:",
+    """
     uv@: vec2 = tt_TexCoord@
     # Dusk gradient: warm haze on the horizon, deep blue above.
     haze@: float = 1.0 - clamp(uv@.y * 2.2, 0.0, 1.0)
@@ -68,11 +83,6 @@ SKY_SRC = (
     if uv@.y < 0.055 + 0.025 * sin(uv@.x * 31.0 + 2.0) + 0.010 * sin(uv@.x * 97.0):
         rgb@ = vec3(0.05, 0.04, 0.10)
 """,
-        2,
-    )
-    + """
-    return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)
-"""
 )
 
 LANTERN_SRC = (
@@ -82,9 +92,8 @@ def lantern(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     n: vec3 = normalize(tt_Normal)
     side: float = 0.80 + 0.20 * abs(n.z)
     flicker: float = 0.92 + 0.08 * sin(tt_Time * 9.0 + u_paper.y * 40.0)
-"""
-    + unroll(
-        """
+""",
+    """
     uv@: vec2 = tt_TexCoord@
     # Candle: brightest at the bottom centre, fading up the paper.
     p@: vec2 = vec2((uv@.x - 0.5) * 1.3, uv@.y - 0.22)
@@ -93,13 +102,10 @@ def lantern(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     if abs(uv@.y - 0.5) > 0.46:
         rgb@ = u_paper * 0.30
 """,
-        2,
-    )
-    + """
-    return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)
-"""
 )
 
+# One color per cell in both modes, so there is a single version of it: the blending
+# keeps the glyph of what lies behind, and tints its two halves alike.
 WATER_SRC = (
     """
 def water(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
@@ -127,7 +133,7 @@ def water(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
 )
 
 
-class LanternLake(TT3DViewStandAlone):
+class LanternLake(DualRenderingView):
     def initialize(self) -> None:
         self.camera.set_projectioninfo(
             fov_radians=glm.radians(75.0), dist_min=0.2, dist_max=200.0
@@ -140,7 +146,7 @@ class LanternLake(TT3DViewStandAlone):
         paper_mats = [
             self.add_shader(LANTERN_SRC, "lantern", u_paper=c) for c in PAPER_COLORS
         ]
-        water_mat = self.add_shader(WATER_SRC, "water", blend_mode="alpha_blend")
+        water_mat = self.add_version(WATER_SRC, "water", "▀", blend_mode="alpha_blend")
 
         # Same content twice: the real world, and its reflection flipped on Y.
         self.lanterns: list[list[TT3DNode]] = []
@@ -173,7 +179,18 @@ class LanternLake(TT3DViewStandAlone):
         )
         self.rc.append_root(water)
 
-    def add_shader(self, src: str, entry: str, blend_mode=None, **uniforms) -> int:
+    def add_shader(
+        self, src: tuple[str, str], entry: str, blend_mode=None, **uniforms
+    ) -> int:
+        """Add the double and the single version of a shader; returns the double id."""
+        return self.add_rendering_pair(
+            self.add_version(shader_source(src, 2), entry, "▀", blend_mode, **uniforms),
+            self.add_version(shader_source(src, 1), entry, "█", blend_mode, **uniforms),
+        )
+
+    def add_version(
+        self, src: str, entry: str, glyph: str, blend_mode=None, **uniforms
+    ) -> int:
         types = {name: type(value) for name, value in uniforms.items()}
         bytecode, regs = all_passes_compilation(
             src, entry, {GLOBAL_VAR_TT_TIME: float, **types}
@@ -182,7 +199,7 @@ class LanternLake(TT3DViewStandAlone):
             regs.set_variable(name, value)
         shader = materials.ShaderPy(
             bytecode,
-            default_glyph=find_glyph_indices_py("▀"),
+            default_glyph=find_glyph_indices_py(glyph),
             time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),

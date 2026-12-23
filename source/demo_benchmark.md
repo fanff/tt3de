@@ -29,6 +29,7 @@ The demo can be given as `demos/3d/name.py`, `3d/name.py` or `3d/name`.
 | `--dt S` | Simulated seconds between two frames (default: the view's target frame time). |
 | `--warmup N` | Frames run before measuring, not counted (default 10). |
 | `--view ClassName` | View class to run when the file defines several. |
+| `--single` | Measure single rendering, for a demo with a rendering switch (default: double). |
 | `--top N` | How many of the slowest frames to list (default 5). |
 | `--json PATH` | Also write the statistics and the raw per-frame samples to a JSON file. |
 

@@ -359,6 +359,31 @@ Notes:
 Working references: ``demos/3d/lantern_lake.py`` and ``demos/3d/neon_drive.py``.
 
 
+Switching between double and single rendering
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+*Double* rendering draws a cell with ``▀`` and one color per half (``tt_TexCoord0``
+and ``tt_TexCoord1``); *single* rendering draws it with ``█`` and one color. To let
+the user compare them while the scene runs, derive the view from
+``DualRenderingView`` and declare both versions of each material:
+
+.. code-block:: python
+
+    from tt3de.textual.rendering_switch import DualRenderingView
+
+    class MyView(DualRenderingView):  # or (DualRenderingView, TT3DFpsView)
+        def initialize(self) -> None:
+            ...
+            mesh.material_id = self.add_rendering_pair(
+                double_id=self.add_version(DOUBLE_SRC, "▀"),
+                single_id=self.add_version(SINGLE_SRC, "█"),
+            )
+
+The view gets an overlay with the frame time of each mode; clicking it or pressing
+``m`` switches. Update uniforms such as the time on both materials. Complete example:
+``demos/3d/neon_drive.py``.
+
+
 Lighting
 --------
 

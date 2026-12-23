@@ -1,4 +1,10 @@
 # -*- coding: utf-8 -*-
+"""Two textured cubes and a taxi, in the debug panels.
+
+Press ``m`` (or click the overlay) to compare double rendering (two texture samples
+per cell, ``▀``) with single rendering (one sample per cell, ``█``).
+"""
+
 import math
 
 from pyglm import glm
@@ -17,14 +23,14 @@ from tt3de.asset_fastloader import MaterialPerfab, fast_load
 from tt3de.prefab3d import Prefab3D
 from tt3de.richtexture import ImageTexture
 from tt3de.textual.debugged_view import DebuggedView
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 
 from tt3de.tt3de import find_glyph_indices_py, materials
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.tt3de import toglyphmethod
 
 
-class GLMTester(TT3DViewStandAlone):
+class GLMTester(DualRenderingView):
     use_native_python = False
 
     def __init__(self):
@@ -36,6 +42,14 @@ class GLMTester(TT3DViewStandAlone):
     def initialize(self):
         # prepare a bunch of material
         self.rc.texture_buffer, self.rc.material_buffer = MaterialPerfab.rust_set_0()
+        # Materials 11 (cube) and 12 (taxi) of the set are half blocks over the
+        # textures 4 and 5: add their single version.
+        full_block = find_glyph_indices_py("█")
+        for double_id, texture_idx in ((11, 4), (12, 5)):
+            self.add_rendering_pair(
+                double_id,
+                self.rc.material_buffer.add_textured(texture_idx, full_block),
+            )
         # create a root 3D node
         self.root3Dnode = TT3DNode()
 
@@ -54,22 +68,7 @@ class GLMTester(TT3DViewStandAlone):
         cube2_texture_index = self.rc.texture_buffer.add_texture(
             img.image_width, img.image_height, img.chained_data(), True, True
         )
-        HALF_BLOCK = find_glyph_indices_py("▀")
-        cube2_material_idx = self.rc.material_buffer.add_base_texture(
-            materials.BaseTexturePy(
-                albedo_texture_idx=cube2_texture_index,
-                albedo_texture_subid=0,
-                glyph_texture_idx=0,
-                glyph_texture_subid=0,
-                front=True,
-                back=True,
-                glyph=True,
-                glyph_uv_0=True,
-                front_uv_0=True,
-                back_uv_0=False,
-                glyph_method=toglyphmethod.ToGlyphMethodPyStatic(HALF_BLOCK),
-            )
-        )
+        cube2_material_idx = self.add_texture_material(cube2_texture_index)
 
         self.cube2 = fast_load(
             "models/cube.obj", reverse_uv_v=False, flip_triangles=True
@@ -97,6 +96,31 @@ class GLMTester(TT3DViewStandAlone):
 
         # final append
         self.rc.append_root(self.root3Dnode)
+
+    def add_texture_material(self, texture_idx: int) -> int:
+        """Add the double and the single version; returns the double id."""
+        ids = [
+            self.rc.material_buffer.add_base_texture(
+                materials.BaseTexturePy(
+                    albedo_texture_idx=texture_idx,
+                    albedo_texture_subid=0,
+                    glyph_texture_idx=0,
+                    glyph_texture_subid=0,
+                    front=True,
+                    back=True,
+                    glyph=True,
+                    glyph_uv_0=True,
+                    front_uv_0=True,
+                    # Double: the back color is the lower half of the cell.
+                    back_uv_0=not double,
+                    glyph_method=toglyphmethod.ToGlyphMethodPyStatic(
+                        find_glyph_indices_py("▀" if double else "█")
+                    ),
+                )
+            )
+            for double in (True, False)
+        ]
+        return self.add_rendering_pair(*ids)
 
     def update_step(self, _timediff):
         self.cube2.apply_transform(
@@ -157,6 +181,8 @@ class GLMTester(TT3DViewStandAlone):
 
 
 class Some3DModels(App):
+    AUTO_FOCUS = "GLMTester"  # not the debug panel, so that keys reach the view
+
     def compose(self) -> ComposeResult:
         yield Header()
         yield DebuggedView(GLMTester())

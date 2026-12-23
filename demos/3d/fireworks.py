@@ -13,6 +13,9 @@ of every spark is a function of its age, so there is no particle state to keep.
 Three TTSL shaders at two samples per cell (``▀``): ``sky``, ``tower`` (hashed
 windows on plain cubes) and ``water``. No asset.
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/fireworks.py
 """
@@ -25,7 +28,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Header
 
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DPoint
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
@@ -46,21 +49,30 @@ DIRS = [
     * (0.45 + 0.55 * ((j * 0.618034) % 1.0))
     for j, y in ((j, 1 - (2 * j + 1) / SPARKS) for j in range(SPARKS))
 ]
-OUT = "    return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)\n"
 
 
-def unroll(body: str, count: int = 2) -> str:
-    """Repeat shader lines ``count`` times, replacing ``@`` with the index.
-
-    The default 2 shades the upper then the lower half of the cell.
-    """
+def unroll(body: str, count: int) -> str:
+    """Repeat shader lines ``count`` times, replacing ``@`` with the index."""
     return "".join(body.replace("@", str(i)) for i in range(count))
 
 
+def shader_source(src: tuple[str, str], samples: int) -> str:
+    """TTSL source of a ``(head, body)`` shader taking 1 or 2 samples per cell.
+
+    The head runs once per cell and the body once per sample: 0 is the upper half
+    of the cell, 1 the lower. With one sample, both colors of the cell are the same.
+    """
+    head, body = src
+    a, b = "rgb0", f"rgb{samples - 1}"
+    return (
+        f"{head}{unroll(body, samples)}    return (vec4({a}.x, {a}.y, {a}.z, 1.0),"
+        f" vec4({b}.x, {b}.y, {b}.z, 1.0), 0)\n"
+    )
+
+
 SKY_SRC = (
-    "def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:"
-    + unroll(
-        """
+    "def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:",
+    """
     uv@: vec2 = tt_TexCoord@
     low@: float = 1.0 - clamp(uv@.y * 1.6, 0.0, 1.0)
     rgb@: vec3 = vec3(0.01, 0.01, 0.05) + vec3(0.16, 0.06, 0.20) * (low@ * low@)
@@ -68,9 +80,7 @@ SKY_SRC = (
     h@: float = fract(sin(dot(floor(vec2(uv@.x * 1400.0, uv@.y * 520.0)), vec2(12.9898, 78.233))) * 43758.547)
     if h@ > 0.993:
         rgb@ = rgb@ + vec3(0.4, 0.45, 0.6) * (1.0 + sin(tt_Time * 2.0 + h@ * 9000.0))
-"""
-    )
-    + OUT
+""",
 )
 
 TOWER_SRC = (
@@ -85,9 +95,8 @@ def tower(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     lit = lit + tt_lightColor(@) * ((0.1 + max(dot(n, normalize(to@)), 0.0)) / (1.0 + 0.03 * dot(to@, to@)))
 """,
         SLOTS,
-    )
-    + unroll(
-        """
+    ),
+    """
     # A grid of windows: a hash decides which ones are lit.
     w@: vec2 = vec2(tt_TexCoord@.x * u_grid.x, tt_TexCoord@.y * u_grid.y)
     h@: float = fract(sin(dot(floor(w@), vec2(12.9898, 78.233)) + u_grid.x) * 43758.547)
@@ -95,9 +104,7 @@ def tower(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     rgb@: vec3 = lit * 0.6
     if h@ > 0.55 and max(f@.x, f@.y) < 0.3:
         rgb@ = vec3(1.0, 0.75, 0.35) * (h@ - 0.3) + lit * 0.3
-"""
-    )
-    + OUT
+""",
 )
 
 WATER_SRC = (
@@ -112,19 +119,16 @@ def water(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     glow = glow + tt_lightColor(@) * (1.0 / (1.0 + 0.5 * at@.x * at@.x))
 """,
         SLOTS,
-    )
-    + unroll(
-        """
+    ),
+    """
     uv@: vec2 = tt_TexCoord@
     r@: float = 0.5 + 0.5 * sin(uv@.y * 140.0 + tt_Time * 2.0 + 3.0 * sin(uv@.x * 60.0 + tt_Time))
     rgb@: vec3 = vec3(0.01, 0.02, 0.06) + vec3(0.07, 0.03, 0.10) * uv@.y + glow * (r@ * r@ * 0.5)
-"""
-    )
-    + OUT
+""",
 )
 
 
-class Fireworks(TT3DViewStandAlone):
+class Fireworks(DualRenderingView):
     def __init__(self) -> None:
         # About 190 nodes (sparks, rockets, towers): more than the default 64 transforms.
         super().__init__(transform_buffer_size=256, geometry_buffer_size=256)
@@ -194,7 +198,14 @@ class Fireworks(TT3DViewStandAlone):
         )
         return self.rc.material_buffer.add_static_color(cell)
 
-    def add_shader(self, src: str, entry: str, **uniforms) -> int:
+    def add_shader(self, src: tuple[str, str], entry: str, **uniforms) -> int:
+        """Add the double and the single version of a shader; returns the double id."""
+        return self.add_rendering_pair(
+            self.add_version(shader_source(src, 2), entry, "▀", uniforms),
+            self.add_version(shader_source(src, 1), entry, "█", uniforms),
+        )
+
+    def add_version(self, src: str, entry: str, glyph: str, uniforms: dict) -> int:
         types = {name: type(value) for name, value in uniforms.items()}
         bytecode, regs = all_passes_compilation(
             src, entry, {GLOBAL_VAR_TT_TIME: float, **types}
@@ -203,7 +214,7 @@ class Fireworks(TT3DViewStandAlone):
             regs.set_variable(name, value)
         shader = materials.ShaderPy(
             bytecode,
-            default_glyph=find_glyph_indices_py("▀"),
+            default_glyph=find_glyph_indices_py(glyph),
             time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),
