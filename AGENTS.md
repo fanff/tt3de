@@ -41,6 +41,8 @@ uv run python scripts/dev_demo_bench.py demos/3d/<demo>.py
 ```
 
 It reports per-frame timing statistics and a per-phase breakdown (scene code, render stages, conversion to Textual). Options and how to read the report: [`source/demo_benchmark.md`](source/demo_benchmark.md).
+- **List the demo** in [`source/demo_gallery.md`](source/demo_gallery.md), and read that page before writing a new one.
+- **Look at the result without a terminal**: `scripts/dev_tt3de_screenshot.py --app demos/3d/<demo>.py:<AppClass> --time <seconds> -o out.svg` captures one frame at a chosen moment. Guide: [`source/demo_preview.md`](source/demo_preview.md).
 
 ## Documentation
 

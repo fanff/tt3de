@@ -1,0 +1,67 @@
+# Demo index
+
+Every demo is one file. Run it from the repository root, for example
+`uv run python demos/3d/ttsl_planet.py`, or pick it in the launcher:
+
+```bash
+uv run python demos/all.py
+```
+
+Run from the repository root: demos that load files look for `models/` there.
+
+When you add a demo, add a row here. Look at this page first, to avoid writing
+a scene that already exists.
+
+## 2D
+
+| Demo | What it shows | Features | Assets |
+|------|---------------|----------|--------|
+| `2d/standalone.py` | Three points: the smallest possible view | `TT2DPoints`, default materials | none |
+| `2d/anim_points.py` | The same points, one of them moving | `update_step`, `time_since_start` | none |
+| `2d/material_test.py` | Lines, a polygon and squares with several materials | `TT2DLines`, `TT2DPolygon`, `TT2DUnitSquare`, default materials | none |
+| `2d/ttsl_square.py` | An animated UV pattern on a square | TTSL, `tt_TexCoord0`, `tt_Time` | none |
+| `2d/concentric_waves.py` | Water ripples drawn with glyphs | TTSL, `tt_Time`, glyph chosen by the shader | none |
+| `2d/bouncing_clock.py` | A digital clock bouncing around the view | `RasterFont`, transparency | font sheet in `models/` |
+| `2d/mouse_pointer.py` | A sprite that follows the mouse | `RasterFont`, transparency, `on_event` | font sheet in `models/` |
+
+## 3D
+
+| Demo | What it shows | Features | Assets |
+|------|---------------|----------|--------|
+| `3d/triangle_test.py` | A few triangles and a point gizmo | `Prefab3D.unitary_triangle`, `gizmo_points` | none |
+| `3d/polygon_visualizer.py` | Square, circle and axis gizmos | `Prefab3D.unitary_square`, `unitary_circle`, `gizmo_lines` | none |
+| `3d/some_models.py` | Textured cubes and a car model | `fast_load`, texture materials, `on_event` | `models/` |
+| `3d/city_01.py`, `3d/city_02.py` | A rotating town model you can walk through | `fast_load`, `TT3DFpsView` | `models/cities/` |
+| `3d/dust.py` | A large game level you can walk through | `load_obj`, `TT3DFpsView`, large buffers | downloaded on first run |
+| `3d/ttsl_texture_cube.py` | A textured rotating cube | TTSL, `tt_texture` | `models/test_screen32.bmp` |
+| `3d/ttsl_texture_half_block_cube.py` | The same cube with twice the vertical detail | TTSL, `tt_TexCoord1`, `▀` half block | `models/test_screen32.bmp` |
+| `3d/ttsl_texture_cube_modes.py` | Full block vs half block, nearest vs bilinear | TTSL, texture filter modes | `models/test_screen32.bmp` |
+| `3d/ttsl_fog.py` | A room whose walls fade with distance | TTSL, `tt_FragDepth`, `tt_Near` / `tt_Far`, one shader for several materials | none |
+| `3d/ttsl_fog_glyph_shadows.py` | The same room, with depth shown by glyphs | TTSL, `tt_FragDepth`, glyph chosen by the shader | none |
+| `3d/ttsl_lighting.py` | A sphere lit by three lights | TTSL, `LightBuffer`, `tt_Normal`, `tt_ViewPos` | none |
+| `3d/ttsl_normal_viewpos.py` | Two spheres: color shading and glyph shading | TTSL, `tt_Normal`, `tt_ViewPos`, glyph ramp | none |
+| `3d/ttsl_planet.py` | A small solar system from one shader | TTSL, one shader for several materials, `tt_Time`, `LightBuffer`, half block, glyph points, orbiting camera | none |
+| `3d/ringed_planet.py` | A gas giant with rings and eclipses | TTSL, analytic shadows, smooth sphere normals, transparency, `LightBuffer` | none |
+| `3d/lantern_lake.py` | Lanterns rising over a lake that mirrors them | TTSL, procedural sky, transparency, `LightBuffer`, `tt_FragCoord` | none |
+
+## Tools
+
+| File | What it is |
+|------|------------|
+| `demos/all.py` | Launcher: lists every demo above and shows the frame rate while one runs |
+| `demos/ttsl.py` | TTSL explorer: edit a shader, see the compiler output and a live preview |
+
+## Which demo shows...
+
+| I want to see | Look at |
+|---------------|---------|
+| The least code that draws something | `2d/standalone.py`, `3d/triangle_test.py` |
+| A first TTSL shader | `2d/ttsl_square.py` |
+| One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
+| Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py` |
+| Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
+| The shader choosing the glyph | `2d/concentric_waves.py`, `3d/ttsl_fog_glyph_shadows.py` |
+| Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
+| Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
+| Keyboard and mouse | `2d/mouse_pointer.py`, `3d/city_01.py` |
+| A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py` |

@@ -78,6 +78,12 @@ Headless SVG snapshot using Textual’s **`run_test`** / **`export_screenshot`**
 uv run python scripts/dev_tt3de_screenshot.py -o artifacts/dual_panel.svg --height 30
 ```
 
+To check a demo without a terminal, capture it at a chosen moment of its animation with `--time` (guide: [`source/demo_preview.md`](../source/demo_preview.md)):
+
+```text
+uv run python scripts/dev_tt3de_screenshot.py -o artifacts/planet.svg --app demos/3d/ttsl_planet.py:PlanetApp --width 120 --height 40 --time 9
+```
+
 Committed SVG shown in Sphinx lives at [`source/_static/screenshots/dual_panel.svg`](../source/_static/screenshots/dual_panel.svg); refresh whenever you edit `dual_panel` or related widgets.
 
 **Recommended shortcuts** (skip `uv sync` / maturin reinstall churn):

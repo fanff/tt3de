@@ -14,6 +14,9 @@ Example:
 
     uv run python scripts/dev_tt3de_screenshot.py -o artifacts/single.svg \\
         --app screenshot_apps.red_triangle:TexturedCubeDemoApp
+
+    uv run python scripts/dev_tt3de_screenshot.py -o artifacts/planet.svg \\
+        --app demos/3d/ttsl_planet.py:PlanetApp --width 120 --height 40 --time 9
 """
 
 from __future__ import annotations
@@ -141,7 +144,14 @@ async def capture_screenshot_svg(
     *,
     delay: float,
     screenshot_title: str,
+    scene_time: float | None = None,
 ) -> str:
+    if scene_time is not None:
+        # Freeze the scene clock so the capture shows one chosen moment. Only
+        # views that read time through ``time_since_start()`` are affected.
+        from tt3de.textual_standalone import TT3DViewStandAlone
+
+        TT3DViewStandAlone.time_since_start = lambda self: scene_time  # type: ignore[method-assign]
     app = AppClass()
     if hasattr(app, "_disable_tooltips"):
         app._disable_tooltips = True
@@ -181,6 +191,15 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=0.0,
         help="Seconds to wait after paint stabilization before export (default: 0).",
+    )
+    parser.add_argument(
+        "--time",
+        type=float,
+        default=None,
+        help=(
+            "Freeze the scene clock at this many seconds, so the capture shows a "
+            "chosen moment of the animation (views using time_since_start())."
+        ),
     )
     parser.add_argument(
         "--title",
@@ -231,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
                 ns.height,
                 delay=ns.delay,
                 screenshot_title=ns.title,
+                scene_time=ns.time,
             )
         )
     finally:
