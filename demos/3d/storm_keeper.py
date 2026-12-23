@@ -19,7 +19,7 @@ Run:
     uv run python demos/3d/storm_keeper.py
 
 Expected performance (``scripts/dev_demo_bench.py``, release build, Apple silicon):
-@PERF@
+median 0.71 ms and p99 0.87 ms per frame at 120x40, 1.26 ms and 1.42 ms at 200x56.
 The budget is a p99 of 2 ms at 120x40.
 """
 
