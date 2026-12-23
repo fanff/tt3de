@@ -37,6 +37,37 @@ Arguments are forwarded to Cargo, for example
 Build the extension with `uv run maturin develop --uv`, then run its import and
 binding tests with `PYTHONPATH=. uv run pytest`.
 
+## `dev_demo_bench.py`
+
+Headless per-frame benchmark for **one demo**, meant for whoever is writing or tuning that demo. Nothing is displayed: the demo is mounted in a Textual `run_test` terminal of a chosen size and its frames are driven back to back.
+
+```text
+uv run python scripts/dev_demo_bench.py demos/3d/lantern_lake.py
+uv run python scripts/dev_demo_bench.py 3d/lantern_lake --seconds 30
+uv run python scripts/dev_demo_bench.py 3d/city_02 --size 80x24 --size 200x56
+uv run python scripts/dev_demo_bench.py 3d/dust --frames 500 --json artifacts/dust.json
+```
+
+The demo file follows the same convention as [`demos/all.py`](../demos/all.py): exactly one `TT3DViewStandAlone` subclass, or a `build_demo_widget()` factory. Use `--view ClassName` when a file defines several views.
+
+Full guide: [`source/demo_benchmark.md`](../source/demo_benchmark.md).
+
+The report gives the frame count, wall time, mean / std / min / quartiles / p95 / p99 / max per phase, the share of each phase, a timeline, the slowest frames, and the scene size (vertices, nodes, primitives drawn per frame).
+
+| Phase | What it covers |
+|-------|----------------|
+| `update_step`, `before_render`, `post_render` | The demo's own Python hooks |
+| `clear` | `rc.clear_canvas()` |
+| `render` | `rc.render(camera)`, split into `scene_sync` (node tree walk), `primitives`, `raster_*` and `shade_*` for the opaque and transparent passes |
+| `to_textual` | Canvas to Textual strips |
+
+Things to know:
+
+- **Time is simulated.** Frame *N* is always at scene time `N × dt` (`--dt`, default the view's target frame time), so runs are comparable and a slow frame maps to a moment of the animation. This covers `self.time_since_start()` and `from time import time`; a demo calling `time.time()` through the module still sees the real clock.
+- **Textual's compositor and the terminal write are not measured**; a real run costs more than the `frame` row.
+- `--size` is the terminal size. Repeat it to see how the cost scales with the number of cells.
+- `--warmup` frames (default 10) run first and are not counted.
+
 ## `dev_tt3de_screenshot.py`
 
 Headless SVG snapshot using Textual’s **`run_test`** / **`export_screenshot`**.

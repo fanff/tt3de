@@ -31,6 +31,8 @@ Run one of the demos from the project root (with ``PYTHONPATH=python`` set):
 
 For a smooth experience, prefer terminals that handle high refresh well (see project README terminal notes).
 
+To measure how long a demo takes per frame, see :doc:`demo_benchmark`.
+
 Screenshot examples (Textual SVG capture)
 =========================================
 
@@ -122,3 +124,4 @@ Simple example on how to use the engine:
    ttsl_roadmap
    ttsl_compiler
    opcode_reference
+   demo_benchmark

@@ -31,6 +31,17 @@ $env:PYTHONPATH='.'; uv run pytest <test-path-or-args>
 PYTHONPATH=. uv run pytest <test-path-or-args>
 ```
 
+## Demos
+
+- Demos live under `demos/2d/` and `demos/3d/`; `demos/all.py` lists and hosts them. A demo file exposes exactly one `TT3DViewStandAlone` subclass, or a `build_demo_widget()` factory.
+- **Check performance when you add or change a demo**: run the headless benchmark and compare the result before and after your change.
+
+```bash
+uv run python scripts/dev_demo_bench.py demos/3d/<demo>.py
+```
+
+It reports per-frame timing statistics and a per-phase breakdown (scene code, render stages, conversion to Textual). Options and how to read the report: [`source/demo_benchmark.md`](source/demo_benchmark.md).
+
 ## Documentation
 
 - The `source/` folder is a [Sphinx](https://www.sphinx-doc.org/) documentation project. Generated docs (e.g. `source/opcode_reference.md`) are written there so Sphinx can include them in the built site.
