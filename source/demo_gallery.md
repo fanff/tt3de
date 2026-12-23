@@ -59,6 +59,7 @@ a scene that already exists.
 | `3d/winter_night.py` | A pine tree with a twinkling garland under an aurora, in falling snow | TTSL, cones from `unitary_circle`, `LightBuffer` (one light per bulb), glyph points drawn over the scene (transparent pass), half block | none |
 | `3d/crystal_cave.py` | A dark cave of crystals lit by a wisp that follows the mouse; a click leaves a colored ember, the wheel changes the height, `c` clears | TTSL, `on_event` (mouse and keys), cursor unprojected to a 3D ray, `LightBuffer` lights moved at run time, specular highlight, spikes from `unitary_circle`, glyph points, half block | none |
 | `3d/fireworks.py` | Fireworks over a night skyline: a click sends a rocket to the cursor, `space` fires a salvo; each burst lights the towers and the water | TTSL, `on_event` (mouse and keys), cursor unprojected to a 3D ray, pools of glyph points, `set_material_id` at run time, one `LightBuffer` light per burst, hashed windows on cubes, half block | none |
+| `3d/glyph_lens.py` | The spinning ASCII donut, and a lens that redraws it in another of six ASCII styles: spin it, sweep the lens and change styles to find a hidden word | TTSL glyph matcap (color and glyph read from one texture by surface normal), normals baked in a bilinear texture, `update_texture`, uniforms set every frame, `draw_text` HUD and lens outline, meshes from parametric surfaces, `BINDINGS` with a footer inside the view, attract mode, `on_event` (mouse and keys) | none |
 
 ## Tools
 
@@ -78,7 +79,9 @@ a scene that already exists.
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
 | Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
-| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py` |
+| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `3d/glyph_lens.py` (glyphs read from a texture) |
+| Text over the scene, a footer, a small game | `3d/glyph_lens.py` |
+| Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
 | Many moving nodes | `2d/murmuration.py` |
