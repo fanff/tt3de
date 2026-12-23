@@ -40,6 +40,7 @@ a scene that already exists.
 | `2d/aquarium.py` | ASCII fish typed in the source swim, turn and pass in front of each other; a click drops food, `space` lowers a hook, `s` calls the shark | TTSL, text stored in a texture (alpha = glyph), twenty sprites composed in one shader from uniform arrays, see-through spaces, bodies filled from the outline, a quad sprite and a line on the transparent pass, nodes added and removed at run time, `on_event` (keys and mouse) | none |
 | `2d/glyph_rain.py` | Falling characters that develop a picture or decode a text, then wash it away; the mouse is a lens through the rain, `space` goes to the next page, `c` and `m` change the characters and the tones | TTSL, glyph computed from families that sit side by side in the glyph table, tone ramp and text read from textures (`add_text_texture`, `tt_texel`), pages changed through `int` uniforms, `tt_Resolution`, 7-bit color, `on_event` (keys and mouse) | none |
 | `2d/pipes.py` | Pipes grow, turn and fill the screen; the shader works out each corner from the neighbor cells; `g` switches between ASCII and box-drawing characters, `p` runs water, scroll below zero shrinks the pipes | TTSL, junction table (16 glyphs per character set), neighbor cells read with `tt_texel` in a loop, `int` arithmetic, a layout texture replaced with `update_texture`, `on_event` (keys and mouse) | none |
+| `2d/tide_tank.py` | A tank of water you throw stones into: the waves bounce off the walls and carry a paper boat, and the surface moves in eighths of a cell; `w` wind, `t` tide, `b` compares with full blocks | TTSL, partial block glyphs computed with `int` arithmetic, front and back colors in one cell, heights written in a one-row texture each frame with `update_texture`, a bottom bent by the slope of the water, text and meters drawn over the picture with `draw_text`, `on_event` (keys, click, drag) | none |
 
 ## 3D
 
@@ -89,10 +90,11 @@ a scene that already exists.
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
 | Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `2d/glyph_rain.py` (computed), `3d/glyph_lens.py` (from a texture), `2d/pipes.py` (from the neighbor cells) |
-| Text over the scene, a footer, a small game | `3d/glyph_lens.py`, `3d/cipher_cube.py`, `3d/deep_tank.py`, `3d/popup_book.py`, `3d/glyph_well.py`, `2d/dungeon_torch.py` |
+| Text over the scene, a footer, a small game | `3d/glyph_lens.py`, `3d/cipher_cube.py`, `3d/deep_tank.py`, `3d/popup_book.py`, `3d/glyph_well.py`, `2d/dungeon_torch.py`, `2d/tide_tank.py` (text only) |
 | Hand-drawn ASCII sprites in 3D | `3d/deep_tank.py`, `3d/popup_book.py` |
 | Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
 | Shadows computed in a shader, a map in a texture | `2d/dungeon_torch.py` |
+| Data computed in Python for each frame, read by a shader | `2d/tide_tank.py` (a texture), `2d/wind_map.py` (a uniform array) |
 | Drawings or text stored in a texture | `2d/aquarium.py`, `2d/glyph_rain.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
