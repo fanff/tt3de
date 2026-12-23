@@ -145,6 +145,7 @@ async def capture_screenshot_svg(
     delay: float,
     screenshot_title: str,
     scene_time: float | None = None,
+    press: list[str] | None = None,
 ) -> str:
     if scene_time is not None:
         # Freeze the scene clock so the capture shows one chosen moment. Only
@@ -160,6 +161,10 @@ async def capture_screenshot_svg(
         await pilot.pause()
         await pilot.pause()
         await pilot.pause(0.05)
+        if press:
+            await pilot.press(*press)
+            # Longer than a frame of the default 24 FPS, so the capture shows the result.
+            await pilot.pause(0.2)
         if delay > 0:
             await asyncio.sleep(delay)
         svg = app.export_screenshot(title=screenshot_title)
@@ -200,6 +205,12 @@ def main(argv: list[str] | None = None) -> int:
             "Freeze the scene clock at this many seconds, so the capture shows a "
             "chosen moment of the animation (views using time_since_start())."
         ),
+    )
+    parser.add_argument(
+        "--press",
+        action="append",
+        metavar="KEY",
+        help="Key to press before the capture (Textual key name); repeat for several.",
     )
     parser.add_argument(
         "--title",
@@ -251,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
                 delay=ns.delay,
                 screenshot_title=ns.title,
                 scene_time=ns.time,
+                press=ns.press,
             )
         )
     finally:
