@@ -40,9 +40,9 @@ It focuses on terminal-friendly rendering experiments while keeping the engine s
 
 To set up a development version of this engine:
 
-1. Clone this repository:
+1. Clone the repository from [Gitea](https://gitea.home.glhfgg.info/botbot/tt3de):
     ```bash
-    git clone <repo_url>
+    git clone git@gitea.home.glhfgg.info:botbot/tt3de.git
     ```
 2. Install uv (if needed):
     ```bash

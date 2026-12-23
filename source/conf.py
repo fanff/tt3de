@@ -21,7 +21,7 @@ extensions = [
 ]
 
 extlinks = {
-    "source": ("https://github.com/fanff/tt3de/blob/master/%s", "%s"),
+    "source": ("https://gitea.home.glhfgg.info/botbot/tt3de/src/branch/master/%s", "%s"),
 }
 
 templates_path = ["_templates"]

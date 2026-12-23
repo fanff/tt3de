@@ -1,11 +1,13 @@
 name: Fast Checks
 
+# Off: the Gitea server has no runner yet, so automatic runs would stay queued.
+# To turn it back on, uncomment the triggers below.
 on:
-  pull_request:
-  push:
-    branches:
-      - master
   workflow_dispatch:
+  # pull_request:
+  # push:
+  #   branches:
+  #     - master
 
 permissions:
   contents: read
