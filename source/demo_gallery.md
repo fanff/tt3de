@@ -23,7 +23,7 @@ a scene that already exists.
 | `2d/concentric_waves.py` | Water ripples drawn with glyphs | TTSL, `tt_Time`, glyph chosen by the shader | none |
 | `2d/bouncing_clock.py` | A digital clock bouncing around the view | `RasterFont`, transparency | font sheet in `models/` |
 | `2d/mouse_pointer.py` | A sprite that follows the mouse | `RasterFont`, transparency, `on_event` | font sheet in `models/` |
-| `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water | TTSL, `TT2DPoints` scaled by their transform, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block | none |
+| `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water, with a finale every 20 seconds | TTSL, `TT2DPoints` scaled by their transform, `TT2DLines` trails, `TT2DPolygon` discs, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block, 7-bit color | none |
 
 ## 3D
 

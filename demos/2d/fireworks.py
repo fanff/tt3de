@@ -4,26 +4,28 @@
 - one TTSL backdrop: night sky, stars, a skyline with lit windows, and the same
   skyline folded over the waterline as a rippling reflection;
 - each firework is one ``TT2DPoints`` node: collapsed to a single point it is the
-  rising rocket, then its transform scales it up into the burst;
+  rising rocket (with a ``TT2DLines`` trail), then its transform scales it up into
+  the burst; four burst shapes, and a finale of eight every 20 seconds;
 - each firework has its own material and uses ``tt_Time`` as its **age**: the
   shader fades the color and picks the glyph (``*`` then ``+`` then ``.``);
-- an additive glow square lights the sky around a fresh burst;
-- the same glow, flattened, shines on the water under the burst.
+- an additive glow disc (``TT2DPolygon``, transparent pass) lights the sky around
+  a fresh burst, and the same disc, flattened, shines on the water under it;
+- the finale shares one wide warm flash over the whole sky.
 
 Run:
     uv run python demos/2d/fireworks.py
 """
 
-from math import cos, exp, sin, tau
+from math import cos, exp, sin, sqrt, tau
 
 from pyglm import glm
 from textual.app import App, ComposeResult
 from textual.widgets import Header
 
-from tt3de.points import Point3D
+from tt3de.points import Point2D, Point3D
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
-from tt3de.tt_2dnodes import TT2DPoints, TT2DUnitSquare
+from tt3de.tt_2dnodes import TT2DLines, TT2DPoints, TT2DPolygon, TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
 COLORS = [
@@ -34,7 +36,20 @@ COLORS = [
     (1, 0.4, 0.9),
     (0.7, 0.5, 1),
 ]
-PERIOD, RISE = 5.0, 1.2  # seconds between two launches of a firework, and its climb
+RISE, SPARKS = 1.2, 40  # seconds a rocket climbs, and sparks per burst
+# (seconds between two launches, time offset, 1.0 for the bigger finale bursts):
+# six fireworks take turns all the time, eight more go off together every 20 s.
+SCHEDULE = [(5.0, i * 1.14, 0.0) for i in range(6)]
+FIRST_GRAND = len(SCHEDULE)
+SCHEDULE += [(20.0, 9.0 + i * 0.2, 1.0) for i in range(8)]
+# Burst shapes: (angle, distance from the center) of spark i.
+TURN = tau / SPARKS
+SHAPES = [
+    lambda i: (i * 0.48 + i % 3, (1.0, 0.7, 0.4)[i % 3] * (0.9 + 0.1 * sin(i * 7.0))),
+    lambda i: (i * TURN, 1.0 if i % 5 else 0.25),  # ring
+    lambda i: (i * 0.42, sqrt((i + 1) / SPARKS)),  # spiral
+    lambda i: (i * TURN, 0.4 + 0.6 * abs(cos(2.5 * i * TURN))),  # five-pointed star
+]
 WATERLINE = -0.22  # the backdrop puts it at 28% of its height
 # Depth: a larger z is further away, and it must stay between 0 and 1.
 BEHIND = glm.translate(glm.vec3(0.0, 0.0, 0.9))
@@ -114,6 +129,20 @@ def place(x: float, y: float, z: float, width: float, height: float) -> glm.mat4
     return glm.translate(glm.vec3(x, y, z)) * glm.scale(glm.vec3(width, height, 1.0))
 
 
+def disc(material_id: int) -> TT2DPolygon:
+    """Disc of diameter 1 with UV 0..1: a glow that leaves no square corners."""
+    rim = [
+        Point3D(cos(i * tau / 12) / 2, sin(i * tau / 12) / 2, 0.0) for i in range(13)
+    ]
+    uv = [Point2D(p.x + 0.5, p.y + 0.5) for p in rim]
+    return TT2DPolygon(
+        point_list=[Point3D(0.0, 0.0, 0.0), *rim],
+        triangles=[(0, i + 1, i + 2) for i in range(12)],
+        uvmap=[(Point2D(0.5, 0.5), uv[i], uv[i + 1]) for i in range(12)],
+        material_id=material_id,
+    )
+
+
 class Fireworks(TT3DViewStandAlone):
     def initialize(self) -> None:
         self.camera.set_zoom_2D(2.0)  # the unit square takes the whole height
@@ -146,27 +175,34 @@ class Fireworks(TT3DViewStandAlone):
             )
         )
 
-        # Three slightly irregular rings of sparks inside the unit circle.
-        ring = []
-        for i in range(60):
-            angle = i * tau / 20 + i % 3
-            reach = (1.0, 0.7, 0.4)[i % 3] * (0.9 + 0.1 * sin(i * 7.0))
-            ring.append(Point3D(cos(angle) * reach, sin(angle) * reach, 0.0))
-        self.shows = []  # (sparks, halo, halo on the water, spark material, glow material)
-        for color in COLORS:
-            look = {"u_color": glm.vec3(color)}
+        trail_mat = mats.add_static(
+            (255, 190, 90), (5, 5, 18), find_glyph_indices_py("|")
+        )
+        self.shows = []  # (schedule, sparks, trail, halo, halo on the water, materials)
+        for k, schedule in enumerate(SCHEDULE):
+            look = {"u_color": glm.vec3(COLORS[k % len(COLORS)])}
             spark_mat = self.material(spark, "*", **look, **glyphs)
+            # The finale shares one warm flash over the whole sky instead of eight glows.
+            if schedule[2]:
+                look = {"u_color": glm.vec3(0.9, 0.75, 0.55)}
             glow_mat = self.material(glow, "▀", "additive", **look)
+            points = []
+            for i in range(SPARKS):
+                angle, reach = SHAPES[k % len(SHAPES)](i)
+                points.append(Point3D(cos(angle) * reach, sin(angle) * reach, 0.0))
+            tail = [Point3D(0.0, 0.0, 0.0), Point3D(0.0, -1.0, 0.0)]
             nodes = [
-                TT2DPoints(point_list=ring, material_id=spark_mat),
-                TT2DUnitSquare(material_id=glow_mat, centered=True),
-                TT2DUnitSquare(material_id=glow_mat, centered=True),
+                TT2DPoints(point_list=points, material_id=spark_mat),
+                TT2DLines(point_list=tail, material_id=trail_mat),
+                disc(glow_mat),
+                disc(glow_mat),
             ]
             for node in nodes:
-                # Sparks are opaque; glows are nearer and added over them in the second pass.
-                node.transparent = node is not nodes[0]
+                # Sparks and trails are opaque; glows are nearer and added over them
+                # in the second pass.
+                node.transparent = isinstance(node, TT2DPolygon)
                 self.rc.append_root(node)
-            self.shows.append((*nodes, spark_mat, glow_mat))
+            self.shows.append((schedule, *nodes, spark_mat, glow_mat))
 
     def material(
         self, compiled, glyph: str, blend_mode="alpha_blend", **uniforms
@@ -190,36 +226,50 @@ class Fireworks(TT3DViewStandAlone):
         t = self.time_since_start()
         mats = self.rc.material_buffer
         mats.set_shader_time(self.backdrop_mat, t)
-        for i, (sparks, halo, shine, spark_mat, glow_mat) in enumerate(self.shows):
-            launch, clock = divmod(t + i * PERIOD / len(COLORS) * 1.37, PERIOD)
+        for k, show in enumerate(self.shows):
+            (period, offset, grand), sparks, trail, halo, shine, spark_mat, glow_mat = (
+                show
+            )
+            launch, clock = divmod(t + offset, period)
             age = clock - RISE
             # Golden-ratio steps: a new place for every launch, without random state.
-            x = ((i * 0.618 + launch * 0.381) % 1.0 - 0.5) * 1.5
-            top = WATERLINE + 0.47 + 0.2 * ((i * 0.37 + launch * 0.618) % 1.0)
-            near = 0.01 * i  # one depth per firework: overlapping ones do not fight
+            x = ((k * 0.618 + launch * 0.381) % 1.0 - 0.5) * 1.6
+            top = WATERLINE + 0.45 + 0.22 * ((k * 0.37 + launch * 0.618) % 1.0)
+            near = 0.01 * k  # one depth per firework: overlapping ones do not fight
             if age < 0.0:
-                # Rocket: every spark on the same point, climbing and slowing down.
+                # Rocket: every spark on the same point, climbing and slowing down,
+                # with a short trail of fire under it.
                 y, size = WATERLINE + (top - WATERLINE) * (1.0 - (age / RISE) ** 2), 0.0
+                trail.set_local_transform(
+                    place(x, y, 0.5 + near, 1.0, min(0.09, -age * 0.2))
+                )
             else:
                 # Burst: fast at first, then it hangs and sinks. Burnt out: off screen.
                 y = top - 0.009 * age * age if age < 3.6 else 9.0
-                size = (0.13 + 0.05 * (i % 3)) * (1.0 - exp(-3.0 * age))
+                size = (0.13 + 0.04 * (k % 3) + 0.05 * grand) * (1.0 - exp(-3.0 * age))
+                trail.set_local_transform(place(x, 9.0, 0.5, 1.0, 1.0))
             sparks.set_local_transform(place(x, y, 0.5 + near, size, size))
-            # The glow lasts one second; after that its squares are shrunk to nothing,
+            # The glow lasts one second; after that its discs are shrunk to nothing,
             # as every cell they cover costs shading time even when they add no light.
+            # Where glows overlap only the nearest is drawn (one transparent layer per
+            # cell), so the freshest one is the nearest, and the finale flash beats all.
             lit = 1.0 if 0.0 < age < 1.0 else 0.0
-            halo.set_local_transform(place(x, top, 0.2 + near, 0.5 * lit, 0.5 * lit))
+            wide, high, depth = 0.65 * lit, 0.65 * lit, 0.1 + 0.1 * lit * age
+            if grand:
+                x, top, depth = 0.0, WATERLINE + 0.55, 0.05
+                wide, high = (3.0 * lit, lit) if k == FIRST_GRAND else (0.0, 0.0)
+            halo.set_local_transform(place(x, top, depth, wide, high))
             shine.set_local_transform(
-                place(x, WATERLINE - 0.1, 0.3 + near, 0.7 * lit, 0.14 * lit)
+                place(x, WATERLINE - 0.1, depth + 0.2, 2.0 * wide, 0.3 * high)
             )
             mats.set_shader_time(spark_mat, max(age, 0.0))
             mats.set_shader_time(glow_mat, age)
 
     def before_render_step(self) -> None:
-        # 5 bits per channel for a smoother glow. Done every frame as a resize
+        # 7 bits per channel for smooth glows. Done every frame as a resize
         # replaces the buffer.
-        self.rc.drawing_buffer.set_bit_size_front(5, 5, 5)
-        self.rc.drawing_buffer.set_bit_size_back(5, 5, 5)
+        self.rc.drawing_buffer.set_bit_size_front(7, 7, 7)
+        self.rc.drawing_buffer.set_bit_size_back(7, 7, 7)
 
     def post_render_step(self) -> None:
         pass
