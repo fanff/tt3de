@@ -529,6 +529,39 @@ mod tests {
     }
 
     #[test]
+    fn to_int_goes_toward_zero_and_saturates() {
+        let json = r#"{
+            "version": 1,
+            "entry": 0,
+            "inputs": [{"name": "x", "ty": "F32", "temp": 1, "reg": 4}],
+            "temps": {"1": "F32", "2": "I32", "3": "V4"},
+            "consts": [],
+            "blocks": [{
+                "id": 0,
+                "name": "entry",
+                "instrs": [
+                    {"op": "to_int", "ty": "I32", "dst": 2, "src": [1]},
+                    {"op": "ret", "src": [3, 3, 2]}
+                ]
+            }]
+        }"#;
+        let compiled = compile_ttsl_json(json).expect("to_int should compile");
+        for (x, expected) in [
+            (0.0, 0),
+            (41.99, 41),
+            (230.0, 230),
+            (-2.7, -2),
+            (1.0e20, i32::MAX),
+            (f32::NAN, 0),
+        ] {
+            let mut regs = Registers::new();
+            regs.f32_[4] = x;
+            let (_front, _back, glyph) = compiled.run(&mut regs, None, None);
+            assert_eq!(glyph, expected, "int({x})");
+        }
+    }
+
+    #[test]
     fn tt_light_without_env_is_zero() {
         let json = r#"{
             "version": 1,

@@ -94,6 +94,7 @@ class OpCodes(Enum):
     FLOOR = "floor"
     CEIL = "ceil"
     FRACT = "fract"
+    TO_INT = "to_int"
     MOD = "mod"
     MIX = "mix"
     NORMALIZE = "normalize"

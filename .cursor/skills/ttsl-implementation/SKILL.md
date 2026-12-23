@@ -114,7 +114,7 @@ Use this when writing shaders today. If something fails with `CompileError` or `
 | `min` | **Not shipped** — use `max` on negated values or compare via `if` |
 | `mix(a, b, t)` / `glm.mix(a, b, t)` | **Neither compiles** — use `a + (b - a) * t` |
 | `while` | Crashes the compiler (`'Temp' object has no attribute 'index'`) |
-| Local `int` / `bool`, `int` comparisons | Fail in the compiler or in the JIT — use `float` |
+| Local `int` / `bool`, `int` comparisons | Fail in the compiler or in the JIT — use `float`, and `int(x)` (float → int, toward zero) where an `int` is needed |
 | `v.x = 1.0` | Compiles but does nothing — rebuild the vector |
 | `tt_texelFetch` | **Not end-to-end** |
 | Name in `ttsl_roadmap.md` | Does not work yet |

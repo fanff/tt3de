@@ -933,6 +933,23 @@ def generate_tt_light_accessor_forms() -> List[Form]:
     ]
 
 
+def generate_to_int_form() -> Form:
+    """Float to int conversion, toward zero: i32 = int(f32)."""
+    return Form(
+        {
+            "name": "TO_INT",
+            "type": IRType.I32,
+            "input_types": [IRType.F32],
+            "rust_match_code": """
+            TO_INT => {
+                // Cranelift: fcvt_to_sint_sat
+                None
+            }
+            """,
+        }
+    )
+
+
 def generate_tt_texture_form() -> Form:
     """Filtered 2D texture sample: vec4 = tt_texture(tex_index i32, uv vec2)."""
     return Form(
@@ -1025,6 +1042,8 @@ def generate_all_forms() -> List[CategoryGroup]:
         CategoryGroup("Light Accessors", generate_tt_light_accessor_forms()),
         CategoryGroup("Control Flow", generate_jump_forms()),
         CategoryGroup("Return", [generate_return_form()]),
+        # Added after the older groups so that their opcode numbers do not change.
+        CategoryGroup("Conversion", [generate_to_int_form()]),
     ]
 
     index = 0

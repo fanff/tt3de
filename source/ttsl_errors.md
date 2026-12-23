@@ -44,7 +44,8 @@ Errors appear in two places:
 | `Unsupported unary operation Not()` | `not`; reverse the comparison |
 | `Unsupported comparison operator Eq()` / `NotEq()` | `==` / `!=`; test a range |
 | `Unsupported binary operation Mod()` / `Pow()` | `%` / `**`; use `mod(x, y)` / `x * x` |
-| `Unsupported function call 'float'` / `'int'` | Type conversion does not exist |
+| `Unsupported function call 'float'` | This conversion does not exist; only `int(x)` does |
+| `int expects a float or an int, got ...` | `int(v)` on a vector; give one component |
 
 ## Names and types
 

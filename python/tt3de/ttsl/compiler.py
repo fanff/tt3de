@@ -680,6 +680,28 @@ class TTSLCompilerContext:
                         ),
                     )
                     return result_reg
+                elif func.id == "int":
+                    # int(x): float to int, toward zero (as in Python); an int is kept.
+                    if len(args) != 1:
+                        raise CompileError(
+                            node, f"int expects 1 argument, got {len(args)}"
+                        )
+                    arg_ty = self.type_of(args[0])
+                    if arg_ty == IRType.I32:
+                        return self.compile_expr(args[0], IRType.I32)
+                    if arg_ty != IRType.F32:
+                        raise CompileError(
+                            node, f"int expects a float or an int, got {arg_ty}"
+                        )
+                    arg_reg = self.compile_expr(args[0], IRType.F32)
+                    result_reg = self.alloc_temp_for_type(IRType.I32)
+                    self.emit_1(
+                        OpCodes.TO_INT,
+                        arg_reg,
+                        result_reg,
+                        comment=f"int r{arg_reg.id} -> r{result_reg.id}",
+                    )
+                    return result_reg
                 elif func.id in LIGHT_ACCESSORS:
                     argc, ret_ty, opcode = LIGHT_ACCESSORS[func.id]
                     if len(args) != argc:
@@ -1327,6 +1349,17 @@ class TTSLCompilerContext:
                         node,
                         "Cannot determine return type of tt_texture (need int, vec2 arguments)",
                     )
+                elif node.id == "int" and type_args is not None:
+                    if len(type_args) != 1:
+                        raise CompileError(
+                            node, f"int expects 1 argument, got {len(type_args)}"
+                        )
+                    if type_args[0] not in (IRType.F32, IRType.I32):
+                        raise CompileError(
+                            node,
+                            f"int expects a float or an int, got {type_args[0]}",
+                        )
+                    return IRType.I32
                 elif node.id in LIGHT_ACCESSORS:
                     argc, ret_ty, _opcode = LIGHT_ACCESSORS[node.id]
                     if type_args is None:

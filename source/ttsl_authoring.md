@@ -83,8 +83,16 @@ glyph. You **cannot** store it in a local variable, do arithmetic on it, compare
 it, or convert it with `float(...)`. A `bool` uniform or built-in can be used
 directly (`if tt_FrontFacing:`) but cannot be stored in a local variable either.
 
-- To compute with a whole number, pass it as a `float` uniform.
-- To choose between glyphs, use one `return` per branch, as in
+- To compute with a whole number, keep it in a `float` and convert it where the
+  `int` is needed: `int(x)` drops the fraction (`int(41.99)` is `41`), so write
+  `int(x + 0.5)` to round a positive value.
+- A computed glyph is one line: `return (front, back, int(level * 9.0) + ...)`
+  does not work (no `int` arithmetic), `return (front, back, int(33.0 + level * 9.0))`
+  does.
+- A glyph read from a texture: store the glyph index in the alpha channel and
+  return `int(s.w * 255.0 + 0.5)`. `glyph_indices("text")` gives the indices of
+  a whole string on the Python side.
+- A few glyphs only: one `return` per branch also works, as in
   {source}`demos/3d/ttsl_fog_glyph_shadows.py`.
 
 ## Functions
@@ -100,13 +108,14 @@ All arguments of `max`, `mod` and `clamp` must have the same type:
 | `max(a, b)` | float, vec2, vec3, vec4 | |
 | `mod(x, y)` | float, vec2, vec3, vec4 | `mod(-0.3, 1.0)` is `0.7` |
 | `clamp(x, low, high)` | float, vec2, vec3, vec4 | |
+| `int(x)` | float, int | Returns an int; drops the fraction, toward zero. No `glm.` prefix |
 | `dot(a, b)` | vec2, vec3, vec4 | Returns a float |
 | `length(v)` | vec2, vec3, vec4 | Returns a float |
 | `normalize(v)` | vec2, vec3, vec4 | |
 | `tt_texture(index, uv)` | int, vec2 | [Texture sampling](ttsl.md) |
 | `tt_lightColor(i)` and other `tt_light*` | int | [Lighting](ttsl.md) |
 
-Except for `abs` and the `tt_*` functions, each one also accepts the `glm.`
+Except for `abs`, `int` and the `tt_*` functions, each one also accepts the `glm.`
 prefix: `glm.sin(x)`.
 
 ### Replacements for missing functions
