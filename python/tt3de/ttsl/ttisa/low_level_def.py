@@ -988,6 +988,19 @@ def generate_int_forms() -> List[Form]:
     ]
 
 
+def generate_previous_frame_forms() -> List[Form]:
+    """Reads of the previous frame, by uv then by cell (``tt_previous*``)."""
+    return [
+        _jit_only_form(f"TT_PREVIOUS_{name}{suffix}", output, [IRType.V2])
+        for suffix in ("", "_AT")
+        for name, output in (
+            ("FRONT", IRType.V4),
+            ("BACK", IRType.V4),
+            ("GLYPH", IRType.I32),
+        )
+    ]
+
+
 def generate_tt_texture_form() -> Form:
     """Filtered 2D texture sample: vec4 = tt_texture(tex_index i32, uv vec2)."""
     return Form(
@@ -1014,6 +1027,11 @@ def generate_tt_texture_form() -> Form:
             """,
         }
     )
+
+
+def generate_tt_texel_form() -> Form:
+    """Exact texel read: vec4 = tt_texel(tex_index i32, col i32, row i32)."""
+    return _jit_only_form("TT_TEXEL", IRType.V4, [IRType.I32] * 3)
 
 
 def generate_all_forms() -> List[CategoryGroup]:
@@ -1088,6 +1106,8 @@ def generate_all_forms() -> List[CategoryGroup]:
             [_jit_only_form("MIX_F32", IRType.F32, [IRType.F32] * 3)],
         ),
         CategoryGroup("Int", generate_int_forms()),
+        CategoryGroup("Previous Frame", generate_previous_frame_forms()),
+        CategoryGroup("Texel", [generate_tt_texel_form()]),
     ]
 
     index = 0

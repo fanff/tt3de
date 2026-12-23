@@ -45,6 +45,8 @@ pub struct ShaderMaterial {
     /// ``tt_Resolution`` is the size of the buffer being shaded, until the host gives a
     /// value with [`ShaderMaterial::set_resolution_cells`]; that value is then kept.
     pub resolution_from_host: bool,
+    /// The shader calls a ``tt_previous*`` function: the draw buffer must keep each frame.
+    pub reads_previous_frame: bool,
 }
 
 /// A value for [`ShaderMaterial::set_uniform`].
@@ -349,6 +351,11 @@ impl ShaderMaterial {
         Self {
             uniforms: Arc::new(uniforms),
             resolution_from_host: false,
+            reads_previous_frame: ssa
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instrs)
+                .any(|instr| instr.op.starts_with("tt_previous")),
             compiled: Arc::new(compiled),
             seed_regs: ShaderSeedRegisters::default(),
             input_binding,

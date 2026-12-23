@@ -174,7 +174,8 @@ impl DrawingBufferPy {
     fn hard_clear(&mut self, init_value: f32) {
         self.opaque_db.clear_depth(init_value);
         self.opaque_db.clear_pixinfo();
-        self.opaque_db.canvas.fill(CANVAS_CELL_INIT);
+        // keeps the finished frame when a shader reads it (tt_previousFront, ...)
+        self.opaque_db.clear_canvas();
         self.transparent_db.clear_depth(init_value);
         self.transparent_db.clear_pixinfo();
         self.transparent_db.canvas.fill(CANVAS_CELL_INIT);

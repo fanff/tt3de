@@ -453,6 +453,7 @@ impl IrLowerCx<'_, '_> {
             "to_int" => self.to_int(instr),
             "to_float" => self.to_float(instr),
             "tt_texture" => self.tt_texture(instr),
+            "tt_texel" => self.tt_texel(instr),
             "tt_lightCount" => self.tt_light_count(instr),
             "tt_lightType" => {
                 let f = self.libcalls.light_type;
@@ -474,6 +475,12 @@ impl IrLowerCx<'_, '_> {
                 let f = self.libcalls.light_attenuation;
                 self.tt_light_v3(instr, f)
             }
+            "tt_previousFront" => self.tt_previous_color(instr, false, false),
+            "tt_previousBack" => self.tt_previous_color(instr, true, false),
+            "tt_previousGlyph" => self.tt_previous_glyph(instr, false),
+            "tt_previousFrontAt" => self.tt_previous_color(instr, false, true),
+            "tt_previousBackAt" => self.tt_previous_color(instr, true, true),
+            "tt_previousGlyphAt" => self.tt_previous_glyph(instr, true),
             other => Err(JitError::UnsupportedIr(other.into())),
         }
     }
@@ -720,6 +727,34 @@ impl IrLowerCx<'_, '_> {
         Ok(false)
     }
 
+    /// ``tt_texel(texture, col, row)``: exact read of one texel.
+    fn tt_texel(&mut self, instr: &SsaInstr) -> Result<bool, JitError> {
+        let dst = dst_of(instr)?;
+        let idx = scalar(self.use_temp(src_at(instr, 0)?)?)?;
+        let col = scalar(self.use_temp(src_at(instr, 1)?)?)?;
+        let row = scalar(self.use_temp(src_at(instr, 2)?)?)?;
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            16,
+            2,
+        ));
+        let ptr = self.builder.ins().stack_addr(self.ptr_ty, slot, 0);
+        let tex = self.tex()?;
+        self.builder
+            .ins()
+            .call(self.libcalls.texel, &[tex, idx, col, row, ptr]);
+        let mut out = Vec::with_capacity(4);
+        for lane in 0..4 {
+            let load = self
+                .builder
+                .ins()
+                .load(types::F32, mem_flags(), ptr, lane * 4);
+            out.push(load);
+        }
+        self.def_temp(dst, &out)?;
+        Ok(false)
+    }
+
     /// ``int(x)``: float to int toward zero; out of range values saturate and NaN gives 0.
     fn to_int(&mut self, instr: &SsaInstr) -> Result<bool, JitError> {
         let dst = dst_of(instr)?;
@@ -735,6 +770,60 @@ impl IrLowerCx<'_, '_> {
         let i = scalar(self.use_temp(src1(instr)?)?)?;
         let val = self.builder.ins().fcvt_from_sint(types::F32, i);
         self.def_temp(dst, &[val])?;
+        Ok(false)
+    }
+
+    /// Position argument of a ``tt_previous*`` call: a V2.
+    fn previous_position(&mut self, instr: &SsaInstr) -> Result<[Value; 2], JitError> {
+        let at = self.use_temp(src1(instr)?)?;
+        if at.len() != 2 {
+            return Err(JitError::UnsupportedIr(format!(
+                "{} position must be V2",
+                instr.op
+            )));
+        }
+        Ok([at[0], at[1]])
+    }
+
+    /// ``tt_previousFront`` / ``tt_previousBack``, by uv or (`in_cells`) by column and row.
+    fn tt_previous_color(
+        &mut self,
+        instr: &SsaInstr,
+        back: bool,
+        in_cells: bool,
+    ) -> Result<bool, JitError> {
+        let dst = dst_of(instr)?;
+        let [x, y] = self.previous_position(instr)?;
+        let back = self.builder.ins().iconst(types::I32, i64::from(back));
+        let in_cells = self.builder.ins().iconst(types::I32, i64::from(in_cells));
+        let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            16,
+            2,
+        ));
+        let ptr = self.builder.ins().stack_addr(self.ptr_ty, slot, 0);
+        self.builder
+            .ins()
+            .call(self.libcalls.previous_color, &[back, in_cells, x, y, ptr]);
+        let r = self.builder.ins().load(types::F32, mem_flags(), ptr, 0);
+        let g = self.builder.ins().load(types::F32, mem_flags(), ptr, 4);
+        let b = self.builder.ins().load(types::F32, mem_flags(), ptr, 8);
+        let a = self.builder.ins().load(types::F32, mem_flags(), ptr, 12);
+        self.def_temp(dst, &[r, g, b, a])?;
+        Ok(false)
+    }
+
+    /// ``tt_previousGlyph``, by uv or (`in_cells`) by column and row.
+    fn tt_previous_glyph(&mut self, instr: &SsaInstr, in_cells: bool) -> Result<bool, JitError> {
+        let dst = dst_of(instr)?;
+        let [x, y] = self.previous_position(instr)?;
+        let in_cells = self.builder.ins().iconst(types::I32, i64::from(in_cells));
+        let call = self
+            .builder
+            .ins()
+            .call(self.libcalls.previous_glyph, &[in_cells, x, y]);
+        let glyph = self.builder.inst_results(call)[0];
+        self.def_temp(dst, &[glyph])?;
         Ok(false)
     }
 

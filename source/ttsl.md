@@ -36,7 +36,7 @@ Built-in variables
 | tt_LineCoord       | float | [0..1] along line segments             | Parametric coordinate from the line start toward the end for pixels produced by line rasterization; ``0.0`` for non-line primitives and when not supplied. Compiler seeds ``0.0``; optional ``ShaderPy.line_coord_f32_reg`` matches compilation (same pattern as ``tt_FragDepth``). Hosts may pass an explicit value through ``DrawingBufferPy.set_depth_content(..., line_coord=...)``. | Shipped |
 | tt_PointCoord      | vec2  | [0..1] typical                         | Coordinates within a rasterized point sprite. Mirrors ``gl_PointCoord``. Compiler seeds ``(0, 0)``; optional ``ShaderPy.point_coord_v2_reg`` matches compilation. Non-point raster paths leave ``(0, 0)`` unless the host sets ``DrawingBufferPy.set_depth_content(..., point_coord=...)``. Point rasterization sets ``(0.5, 0.5)`` for the single-cell path. | Shipped |
 
-### Texture sampling (`tt_texture`, `tt_texelFetch`)
+### Texture sampling (`tt_texture`, `tt_texel`)
 
 GLSL selects a bound sampler and passes normalized **fragment coordinates** into **`texture`**:
 
@@ -51,13 +51,98 @@ TTSL names kernel operations with the **`tt_`** prefix (same convention as `tt_F
 | TTSL (specified) | OpenGL / GLSL analogue | Result | Tests |
 |------------------|------------------------|--------|-------|
 | `tt_texture(texture_index: int, coord: vec2) -> vec4` | `texture(sampler2D, vec2 P)` | Filtered RGBA sample at **normalized** `coord` (typically \([0,1]^2\); behavior outside the volume is engine-defined: clamp, repeat, or border). | yes |
-| `tt_texelFetch(texture_index: int, texel: vec2) -> vec4` (**not available yet**) | `texelFetch(gsampler2D, ivec2 P, int lod)` with **fixed lod** | **Unfiltered** lookup at integer texel coordinates \((x, y)\) passed as `texel` (integral values in a `vec2` carrier), always at the texture’s **base mip** (same idea as GLSL `texelFetch` with `lod == 0`; TTSL has no lod argument). | no |
+| `tt_texel(texture_index: int, col: int, row: int) -> vec4` | `texelFetch(sampler2D, ivec2 P, 0)` | One texel at an exact column and row, without filtering. | yes |
 
 **Semantics**
 
 - **`texture_index`**: unsigned logical slot into the engine texture store (the same indexing family used when materials reference `albedo_texture_idx` / texture ids on the host). Out-of-range indices yield an engine-defined color (often opaque black).
 - **Combining with varyings**: Using `tt_texture(albedo_ix, tt_TexCoord0)` is the direct analogue of sampling in a fragment shader with an interpolated `in vec2 texcoord` and a bound `sampler2D`.
 - **Channels**: Return type is **`vec4`** with RGBA in **linear** float components.
+
+**Reading one texel (`tt_texel`)**
+
+`tt_texel` takes texel positions, so the shader does not need the size of the texture:
+
+```python
+here: vec4 = tt_texel(u_map, col, row)
+right: vec4 = tt_texel(u_map, col + 1, row)
+glyph: int = int(tt_texel(u_text, col, row).w * 255.0 + 0.5)
+```
+
+- Row 0 is the first row of the pixels given to `add_texture`, or the first line given to `add_text_texture`. Column 0 is the first pixel of a row.
+- `col` and `row` are ints. A float also works: its fraction is dropped, toward zero.
+- Outside the texture, the position wraps on an axis that repeats (`repeat_width`, `repeat_height`) and stops at the edge on the others. Negative positions are allowed. `add_texture` repeats by default, `add_text_texture` does not.
+- The filter mode of the texture is ignored. Channels are in 0..1, as with `tt_texture`.
+- For an atlas, the position is in the whole image. A noise texture has no texels: it gives opaque black, like an index without a texture.
+
+### Reading the previous frame (`tt_previous*`)
+
+A shader can read the picture of the previous frame. The state then lives in the
+renderer: trails, fog of war, cellular automata, with no Python per cell.
+
+| TTSL | Result | Tests |
+|------|--------|-------|
+| `tt_previousFront(uv: vec2) -> vec4` | Front color of a cell, 0..1 per channel | yes |
+| `tt_previousBack(uv: vec2) -> vec4` | Back color of a cell | yes |
+| `tt_previousGlyph(uv: vec2) -> int` | Glyph index of a cell | yes |
+| `tt_previousFrontAt(cell: vec2) -> vec4` | Same, by column and row | yes |
+| `tt_previousBackAt(cell: vec2) -> vec4` | Same, by column and row | yes |
+| `tt_previousGlyphAt(cell: vec2) -> int` | Same, by column and row | yes |
+
+- `uv` goes from 0 to 1 over the canvas, with `v = 0` at the **top** row. The cell that contains the point is read, without filtering. The current cell is `vec2((tt_FragCoord.x + 0.5) / tt_Resolution.x, (tt_FragCoord.y + 0.5) / tt_Resolution.y)`.
+- `cell` counts like `tt_FragCoord`: `tt_previousFrontAt(tt_FragCoord)` is the current cell, and `vec2(tt_FragCoord.x + 1.0, tt_FragCoord.y)` its right neighbour.
+- Outside the canvas, the nearest edge cell is read.
+- The previous frame is the whole canvas after all the materials, not only the cells of this shader. Text written after the render (`draw_text` in `post_render_step`) is part of it.
+- There is no previous frame on the first frame, on the first frame that draws after such a shader is added, and after a resize. Colors are then `(0, 0, 0, 0)` and the glyph is the space.
+- There is nothing to call from Python. The finished frame is set aside by `RustRenderContext.clear_canvas()`, which the widgets call before each render. This happens only when a material reads it; two buffers are swapped, so no cell is copied.
+
+**Precision.** The canvas stores each channel on 8 bits. A returned value `x` is stored
+as `floor(x * 256)`, at most 255, and a stored byte `b` is read as `b / 255`. So:
+
+- returning a color that was read keeps it exactly;
+- adding `1.0 / 256.0` adds exactly one step, up to 255;
+- multiplying by a factor below `0.996` always fades to 0. Closer to 1, the value can stay stuck.
+
+A trail behind a moving dot. The host moves `u_x`:
+
+```python
+def trail(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
+    old: vec4 = tt_previousFrontAt(tt_FragCoord)
+    level: float = old.x * 0.9
+    if abs(tt_FragCoord.x - u_x) < 0.5:
+        level = 1.0
+    c: vec4 = vec4(level, level, level, 1.0)
+    return (c, c, 1)
+```
+
+Conway's Life. A cell is alive when its red channel is 1. Python writes the lines
+of the eight neighbours:
+
+```python
+NEIGHBOURS = "\n".join(
+    f"    n = n + tt_previousFrontAt(vec2(x + {dx:.1f}, y + {dy:.1f})).x"
+    for dx in (-1, 0, 1)
+    for dy in (-1, 0, 1)
+    if (dx, dy) != (0, 0)
+)
+LIFE = f"""
+def life(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
+    x: float = tt_FragCoord.x
+    y: float = tt_FragCoord.y
+    n: float = 0.0
+{NEIGHBOURS}
+    alive: float = 0.0
+    if n > 2.5 and n < 3.5:
+        alive = 1.0
+    if n > 1.5 and n < 2.5:
+        alive = tt_previousFrontAt(tt_FragCoord).x
+    c: vec4 = vec4(alive, 0.0, 0.0, 1.0)
+    return (c, c, 1)
+"""
+```
+
+To start a pattern, render one frame, then write the living cells with
+`rc.drawing_buffer.set_canvas_cell(row, col, (255, 0, 0, 255), (0, 0, 0, 255), 1)`.
 
 ### Lighting (`tt_light*`)
 

@@ -393,19 +393,21 @@ mod tests {
 
         uv_buffer.add_uv(&vec2(0.0, 0.0), &vec2(1.0, 0.0), &vec2(1.0, 1.0));
 
-        texture_buffer.add_texture_from_iter(
-            2,
-            2,
-            vec![
-                RGBA::new(10, 0, 0, 255),
-                RGBA::new(20, 0, 0, 255),
-                RGBA::new(30, 0, 0, 255),
-                RGBA::new(40, 0, 0, 255),
-            ],
-            false,
-            false,
-            FilterMode::Bilinear,
-        );
+        texture_buffer
+            .add_texture_from_iter(
+                2,
+                2,
+                vec![
+                    RGBA::new(10, 0, 0, 255),
+                    RGBA::new(20, 0, 0, 255),
+                    RGBA::new(30, 0, 0, 255),
+                    RGBA::new(40, 0, 0, 255),
+                ],
+                false,
+                false,
+                FilterMode::Bilinear,
+            )
+            .unwrap();
 
         // Create the Texture instance
         let texture_material = Textured::new(0, glyph_idx);
@@ -472,14 +474,16 @@ mod tests {
         // 1x1 texture whose alpha is the glyph index
         let render = |glyph: u8| {
             let mut texture_buffer: TextureBuffer<256> = TextureBuffer::new(1);
-            texture_buffer.add_texture_from_iter(
-                1,
-                1,
-                vec![RGBA::new(10, 20, 30, glyph)],
-                false,
-                false,
-                FilterMode::Nearest,
-            );
+            texture_buffer
+                .add_texture_from_iter(
+                    1,
+                    1,
+                    vec![RGBA::new(10, 20, 30, glyph)],
+                    false,
+                    false,
+                    FilterMode::Nearest,
+                )
+                .unwrap();
             let material = BaseTexture::new(
                 0,
                 0,

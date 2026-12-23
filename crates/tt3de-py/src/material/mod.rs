@@ -61,6 +61,33 @@ fn uniform_value_from_py(value: &Bound<'_, PyAny>) -> PyResult<UniformValue> {
     })
 }
 
+fn set_named_uniform(shader: &mut ShaderMaterial, name: &str, value: UniformValue) -> PyResult<()> {
+    shader.set_uniform(name, value).map_err(|err| match err {
+        UniformError::Unknown(_) => {
+            let mut names: Vec<&str> = shader.uniforms.keys().map(String::as_str).collect();
+            names.sort_unstable();
+            PyKeyError::new_err(format!("{err}; it has: {}", names.join(", ")))
+        }
+        UniformError::TypeMismatch {
+            name,
+            expected,
+            got,
+        } => PyTypeError::new_err(format!(
+            "uniform '{name}' is declared as {}, got a {} value",
+            uniform_type_name(expected),
+            uniform_type_name(got)
+        )),
+    })
+}
+
+/// Number of elements of the uniform array ``name`` (its elements are the uniforms
+/// ``name[0]``, ``name[1]``, ...); 0 when it is not an array.
+fn uniform_array_len(shader: &ShaderMaterial, name: &str) -> usize {
+    (0..)
+        .take_while(|index| shader.uniforms.contains_key(&format!("{name}[{index}]")))
+        .count()
+}
+
 impl MaterialBufferPy {
     fn shader(&self, material_idx: usize) -> PyResult<&ShaderMaterial> {
         if material_idx >= self.content.current_size {
@@ -96,28 +123,37 @@ impl MaterialBufferPy {
     /// accepted for a ``float`` uniform. The new value is used from the next render,
     /// and nothing is recompiled.
     ///
+    /// For a uniform array, give a list with one value per element to ``"u_points"``, or
+    /// one value to ``"u_points[2]"``.
+    ///
     /// Raises ``KeyError`` for a name the shader does not declare, ``TypeError`` for a
-    /// value of the wrong type, ``ValueError`` when the material is not a shader.
+    /// value of the wrong type, ``ValueError`` when the material is not a shader or a list
+    /// does not have the length of the array.
     fn set_shader_uniform(
         &mut self,
         material_idx: usize,
         name: &str,
         value: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let value = uniform_value_from_py(value)?;
         let shader = self.shader_mut(material_idx)?;
-        shader.set_uniform(name, value).map_err(|err| match err {
-            UniformError::Unknown(_) => {
-                let mut names: Vec<&str> = shader.uniforms.keys().map(String::as_str).collect();
-                names.sort_unstable();
-                PyKeyError::new_err(format!("{err}; it has: {}", names.join(", ")))
-            }
-            UniformError::TypeMismatch { name, expected, got } => PyTypeError::new_err(format!(
-                "uniform '{name}' is declared as {}, got a {} value",
-                uniform_type_name(expected),
-                uniform_type_name(got)
-            )),
-        })
+        let array_len = uniform_array_len(shader, name);
+        if array_len == 0 {
+            return set_named_uniform(shader, name, uniform_value_from_py(value)?);
+        }
+        let got = value.len()?;
+        if got != array_len {
+            return Err(PyValueError::new_err(format!(
+                "uniform array '{name}' has {array_len} elements, got {got}"
+            )));
+        }
+        let mut items = Vec::with_capacity(array_len);
+        for index in 0..array_len {
+            items.push(uniform_value_from_py(&value.get_item(index)?)?);
+        }
+        for (index, item) in items.into_iter().enumerate() {
+            set_named_uniform(shader, &format!("{name}[{index}]"), item)?;
+        }
+        Ok(())
     }
 
     /// Current value of a uniform of a shader material: a bool, an int, a float, or a

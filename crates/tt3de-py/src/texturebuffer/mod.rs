@@ -129,14 +129,9 @@ impl TextureBufferPy {
             )));
         }
 
-        Ok(self.data.add_texture_from_iter(
-            width,
-            height,
-            texels,
-            repeat_width,
-            repeat_height,
-            fm,
-        ))
+        self.data
+            .add_texture_from_iter(width, height, texels, repeat_width, repeat_height, fm)
+            .map_err(value_error)
     }
 
     /// Add a texture holding text: one texel per character, whose alpha is the index of
@@ -145,7 +140,8 @@ impl TextureBufferPy {
     /// Short lines are padded with spaces. ``colors`` gives one color per line and takes
     /// the place of ``color``. The texture uses the nearest filter.
     ///
-    /// Raises ``ValueError`` for a character the glyph table does not have, or no text.
+    /// Raises ``ValueError`` for a character the glyph table does not have, no text, or a
+    /// full buffer.
     #[pyo3(signature = (lines, color=(255, 255, 255), colors=None, repeat_width=false, repeat_height=false))]
     fn add_text_texture(
         &mut self,
@@ -164,14 +160,16 @@ impl TextureBufferPy {
         let texels =
             text_texels(&lines, width, height, color, colors.as_deref()).map_err(value_error)?;
 
-        Ok(self.data.add_texture_from_iter(
-            width,
-            height,
-            texels,
-            repeat_width,
-            repeat_height,
-            FilterMode::Nearest,
-        ))
+        self.data
+            .add_texture_from_iter(
+                width,
+                height,
+                texels,
+                repeat_width,
+                repeat_height,
+                FilterMode::Nearest,
+            )
+            .map_err(value_error)
     }
 
     /// Replace the pixels of a texture, keeping its size, repeat and filter mode.
@@ -222,17 +220,21 @@ impl TextureBufferPy {
         let pixel_iter = pixels.bind(py).cast::<PyList>().unwrap();
         let texture_iter = TextureIterator::new(py, pixel_iter);
 
-        Ok(self.data.add_atlas_texture_from_iter(
-            width,
-            height,
-            pix_size_width,
-            pix_size_height,
-            texture_iter,
-            fm,
-        ))
+        self.data
+            .add_atlas_texture_from_iter(
+                width,
+                height,
+                pix_size_width,
+                pix_size_height,
+                texture_iter,
+                fm,
+            )
+            .map_err(value_error)
     }
-    fn add_noise_texture(&mut self, seed: i32, int_config: i32) -> usize {
-        self.data.add_noise_texture(seed, int_config)
+    fn add_noise_texture(&mut self, seed: i32, int_config: i32) -> PyResult<usize> {
+        self.data
+            .add_noise_texture(seed, int_config)
+            .map_err(value_error)
     }
 
     fn get_rgba_at(&self, idx: usize, u: f32, v: f32) -> (u8, u8, u8, u8) {

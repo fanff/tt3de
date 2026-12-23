@@ -15,8 +15,8 @@ Errors appear in two places:
 
 | Message | Likely cause | Fix |
 |---|---|---|
-| `No free registers available for type ...` | The shader is too big | [Make it smaller](#shader-size) |
-| `'Temp' object has no attribute 'index'` | A `while` loop | [Repeat the lines from Python](#loops) |
+| `Too many uniforms of type ...` | More than about 250 uniforms of one type; each element of an array counts | Shorten the arrays, or store the data in a texture and read it with `tt_texel` |
+| `'Temp' object has no attribute 'index'` | A `while` loop | Use [`for` over a fixed range](#loops) |
 | `No matching form found for instruction: ... STORE ... BOOL` | A local `bool` variable | Put the test in the `if`, or use a uniform directly |
 | `No matching form found for instruction: ... MUL` / `DIV` ... `V3` | Multiplying or dividing two vectors | Work on each component |
 | `No matching form found for instruction: ... ADD ... V3` | Adding a float to a vector | `v + vec3(x, x, x)` |
@@ -30,7 +30,16 @@ Errors appear in two places:
 
 | Message | Cause |
 |---|---|
-| `<class 'ast.For'>` | `for` loop |
+| `A for loop must go over range(...)` | `for x in something:`; only `range` works |
+| `The arguments of range must be int literals` | `range(u_count)`; loop over the maximum and test `if i < u_count:` |
+| `Loop variable ... is already the name of a variable` | Use another name for the loop variable |
+| `Loop variable ... cannot be assigned inside its loop` | `i = ...`, or a nested loop that uses the same name |
+| `The loops of this shader make more than 4096 steps` | Fewer steps; nested loops multiply |
+| `'break' is not supported` (also `continue`) | Put the rest of the body in an `if` |
+| `The index of ... must be known when compiling` | `u_points[k]` with a computed `k`; use a loop variable or a literal |
+| `Index ... is out of range for ...` | The array is shorter; an `if i > 0:` around `u_points[i - 1]` is enough |
+| `... is a uniform array: read one element` | `u_points` without an index |
+| `Uniform array ... must be declared as (type, length)` | `{"u_points": (glm.vec2, 8)}` |
 | `<class 'ast.AugAssign'>` | `+=`, `*=`, ... |
 | `<class 'ast.FunctionDef'>` | A function inside the shader |
 | `<class 'ast.Expr'>` | A docstring; use a `#` comment |
@@ -50,6 +59,7 @@ Errors appear in two places:
 | Message | Cause |
 |---|---|
 | `Unknown variable 'tt_Time'` (or your own uniform) | Missing from `globals_dict`: pass `{"tt_Time": float}` |
+| `Unknown variable 'i'` | A loop variable does not exist after its loop |
 | `Unknown variable 'sqrt'` (or `tan`, `pow`, ...) | The function does not exist; see the [replacements](ttsl_authoring.md) |
 | `Type mismatch in binary operation: ... F32 vs ... I32` | `x + 1` instead of `x + 1.0`, or a float with an `int` variable: convert with `float(i)` |
 | `Type mismatch in comparison: ... I32 vs ... F32` | `i < 0.5`; write `float(i) < 0.5` or `i < 1` |
@@ -109,18 +119,6 @@ if stripe < 0.1:
 ```
 
 `and` is not affected.
-
-### A warning is printed for valid shaders
-
-`all_passes_compilation` may print this, once or several times:
-
-```text
-Warning: instruction after return/jump without label.
-  Instr: IRInstr(op=<OpCodes.COMMENT: 'comment'>, ...
-```
-
-It is about a comment line in the generated code. The shader is compiled
-correctly; ignore the message.
 
 (debugging)=
 ## Debugging a shader that draws the wrong thing

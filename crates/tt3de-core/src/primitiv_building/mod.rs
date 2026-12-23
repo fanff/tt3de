@@ -14,10 +14,9 @@ use crate::{
     },
 };
 
-pub mod triangle_clipping;
-use triangle_clipping::*;
 pub mod line_clipping_2d;
 pub mod tomato_triangle_clipping;
+pub mod triangle_clipping;
 use line_clipping_2d::*;
 pub mod point_clipping;
 use point_clipping::*;
@@ -25,7 +24,6 @@ use point_clipping::*;
 pub mod line_clipping;
 use line_clipping::*;
 
-pub mod rectangle_clipping;
 pub mod triangle_3d;
 
 fn perspective_divide(v: &Vec4) -> Vec3 {
@@ -45,6 +43,16 @@ fn perspective_divide_triplet(va: &Vec4, vb: &Vec4, vc: &Vec4) -> (Vec4, Vec4, V
         Vec4::new(vb.x * wb_inv, vb.y * wb_inv, vb.z * wb_inv, wb_inv),
         Vec4::new(vc.x * wc_inv, vc.y * wc_inv, vc.z * wc_inv, wc_inv),
     )
+}
+
+/// `false` when a filled 2D shape with these corners cannot cover a cell of the view: all
+/// the corners are beyond the same border, or a coordinate is not finite.
+fn may_cover_view(corners: &[&Vec4]) -> bool {
+    corners.iter().all(|c| c.x.is_finite() && c.y.is_finite())
+        && corners.iter().any(|c| c.x >= -c.w)
+        && corners.iter().any(|c| c.x <= c.w)
+        && corners.iter().any(|c| c.y >= -c.w)
+        && corners.iter().any(|c| c.y <= c.w)
 }
 
 pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
@@ -78,22 +86,10 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
                 // get the uv coordinates
                 let (uv_start, uv_end, _uv) = uv_array_input.get_uv(p.uv_idx);
 
-                let clipped_boundaries = rectangle_clipping::clip_rectangle(
-                    &top_left,
-                    &bottom_right,
-                    (uv_start, uv_end),
-                );
-
-                if let Some(cb) = clipped_boundaries {
-                    let top_left = cb.0 .0;
-                    let bottom_right = cb.0 .1;
-                    let uv_start = cb.1 .0;
-                    let uv_end = cb.1 .1;
-                    let mut in_screen_space_tl =
-                        drawbuffer.ndc_to_screen_edge_with_clamp(&top_left.xy());
-                    let mut in_screen_space_br =
-                        drawbuffer.ndc_to_screen_edge_with_clamp(&bottom_right.xy());
-                    let (mut uv_start, mut uv_end) = (uv_start, uv_end);
+                if may_cover_view(&[top_left, bottom_right]) {
+                    let mut in_screen_space_tl = drawbuffer.ndc_to_screen_edge(&top_left.xy());
+                    let mut in_screen_space_br = drawbuffer.ndc_to_screen_edge(&bottom_right.xy());
+                    let (mut uv_start, mut uv_end) = (*uv_start, *uv_end);
                     // The rasterizer fills from the smaller to the larger row and column.
                     // On screen the two corners can come in the other order: rows grow
                     // downwards while the y of the scene grows upwards, and the camera
@@ -295,45 +291,28 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
                     // get the uv coordinates
                     let uvs = uv_array_input.get_uv(polygon.uv_start + triangle_id);
                     let normal_vec: Vec3 = *normal;
-                    // clip the triangle
-                    let mut output_buffer: SmallTriangleBuffer<8> = SmallTriangleBuffer::new();
-                    clip_triangle_to_clip_space_xy(&va, &vb, &vc, uvs, &mut output_buffer);
-
-                    for (t, uvs, _view_pos) in output_buffer.iter() {
-                        // convert from ndc to screen space
-                        let point_a = drawbuffer.ndc_to_screen_edge_with_clamp(&t[0].xy());
-                        let point_b = drawbuffer.ndc_to_screen_edge_with_clamp(&t[1].xy());
-                        let point_c = drawbuffer.ndc_to_screen_edge_with_clamp(&t[2].xy());
-
-                        let pa_pos = vec4(point_a.x, point_a.y, t[0].z, t[0].w);
-                        let pb_pos = vec4(point_b.x, point_b.y, t[1].z, t[1].w);
-                        let pc_pos = vec4(point_c.x, point_c.y, t[2].z, t[2].w);
-
-                        primitivbuffer.add_triangle(
-                            polygon.geom_ref.node_id,
-                            geometry_id,
-                            polygon.geom_ref.material_id,
-                            Vertex {
-                                pos: pa_pos,
-                                normal: normal_vec,
-                                uv: uvs[0],
-                                view_pos: Vec3::zeros(),
-                            },
-                            Vertex {
-                                pos: pb_pos,
-                                normal: normal_vec,
-                                uv: uvs[1],
-                                view_pos: Vec3::zeros(),
-                            },
-                            Vertex {
-                                pos: pc_pos,
-                                normal: normal_vec,
-                                uv: uvs[2],
-                                view_pos: Vec3::zeros(),
-                            },
-                            polygon.geom_ref.transparent,
-                        );
+                    if !may_cover_view(&[va, vb, vc]) {
+                        continue;
                     }
+
+                    // Not clipped here: the rasterizer skips the cells outside of the view.
+                    // The corners are rounded to the cell grid. Clipping first would create
+                    // corners in the middle of an edge, and rounding those without their UV
+                    // shifts the texture of the visible part.
+                    let [pa, pb, pc] = [va, vb, vc].map(|v| {
+                        let edge = drawbuffer.ndc_to_screen_edge(&v.xy());
+                        vec4(edge.x, edge.y, v.z, v.w)
+                    });
+
+                    primitivbuffer.add_triangle(
+                        polygon.geom_ref.node_id,
+                        geometry_id,
+                        polygon.geom_ref.material_id,
+                        Vertex::new(pa, normal_vec, *uvs.0, Vec3::zeros()),
+                        Vertex::new(pb, normal_vec, *uvs.1, Vec3::zeros()),
+                        Vertex::new(pc, normal_vec, *uvs.2, Vec3::zeros()),
+                        polygon.geom_ref.transparent,
+                    );
                 }
             }
             crate::geombuffer::GeomElement::Polygon3D(polygon) => polygon3d_as_primitive_triangles(
@@ -346,6 +325,159 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
                 drawbuffer,
                 primitivbuffer,
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_2d_shapes_across_the_view_border {
+    use nalgebra_glm::{vec2, vec3, vec4, Vec4};
+
+    use super::build_primitives;
+    use crate::{
+        drawbuffer::drawbuffer::DrawBuffer,
+        geombuffer::GeometryBuffer,
+        primitivbuffer::primitivbuffer::PrimitiveBuffer,
+        raster::raster_all,
+        vertexbuffer::{
+            transform_pack::TransformPack,
+            uv_buffer::UVBuffer,
+            vertex_buffer::{TriangleBuffer, VertexBuffer},
+        },
+    };
+
+    const ROWS: usize = 8;
+    const COLS: usize = 12;
+    const FAR: f32 = 10.0;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Shape {
+        /// two triangles, like `TT2DUnitSquare`
+        Quad,
+        Rect,
+    }
+
+    /// Draws a shape from the screen position `(x0, y0)`, uv (0, 0), to `(x1, y1)`, uv (1, 1).
+    fn draw(shape: Shape, (x0, y0): (f32, f32), (x1, y1): (f32, f32)) -> DrawBuffer<2, f32> {
+        let mut buffer = DrawBuffer::<2, f32>::new(ROWS, COLS, FAR, false, false);
+        let corner = |x: f32, y: f32| {
+            let half = buffer.half_size;
+            vec4(x / half.x - 1.0, y / half.y - 1.0, 0.5, 1.0)
+        };
+        let mut vertices = VertexBuffer::<Vec4>::with_capacity(4);
+        let mut triangles = TriangleBuffer::new(2);
+        let mut uvs = UVBuffer::<f32>::new(2);
+        let mut transforms = TransformPack::new(1);
+        let node = transforms.add_node_transform(nalgebra_glm::Mat4::identity());
+        let mut geometry = GeometryBuffer::new(2);
+        geometry.add_polygon2d(0, 0, 0, 0, 0, node, 0, false); // geometry 0 is never drawn
+        match shape {
+            Shape::Quad => {
+                for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+                    vertices.add_vertex(&corner(x, y));
+                }
+                let normal = vec3(0.0, 0.0, 1.0);
+                triangles.add_triangle(0, 1, 2, normal);
+                triangles.add_triangle(2, 3, 0, normal);
+                uvs.add_uv(&vec2(0.0, 0.0), &vec2(1.0, 0.0), &vec2(1.0, 1.0));
+                uvs.add_uv(&vec2(1.0, 1.0), &vec2(0.0, 1.0), &vec2(0.0, 0.0));
+                geometry.add_polygon2d(0, 4, 0, 0, 2, node, 0, false);
+            }
+            Shape::Rect => {
+                vertices.add_vertex(&corner(x0, y0));
+                vertices.add_vertex(&corner(x1, y1));
+                uvs.add_uv(&vec2(0.0, 0.0), &vec2(1.0, 1.0), &vec2(0.0, 0.0));
+                geometry.add_rect2d(0, 0, node, 0, false);
+            }
+        }
+        let mut vertices_3d = VertexBuffer::<Vec4>::with_capacity(1);
+        let mut primitives = PrimitiveBuffer::new(4);
+        build_primitives(
+            &geometry,
+            &mut vertices_3d,
+            &mut vertices,
+            &triangles,
+            &transforms,
+            &uvs,
+            &buffer,
+            &mut primitives,
+        );
+        raster_all(&primitives, &vertices_3d, &mut buffer, None);
+        buffer
+    }
+
+    /// Every cell of the view must get the uv that its place in the whole shape gives.
+    fn check(shape: Shape, (x, y): (i32, i32), (w, h): (i32, i32), nudge: f32, mirror: bool) {
+        let low = (x as f32 + nudge, y as f32 + nudge);
+        let high = (low.0 + w as f32, low.1 + h as f32);
+        let buffer = if mirror {
+            draw(shape, high, low)
+        } else {
+            draw(shape, low, high)
+        };
+        // a quad samples the upper part of the cell, a rect its center
+        let v_offset = match shape {
+            Shape::Quad => 0.25,
+            Shape::Rect => 0.5,
+        };
+        for row in 0..ROWS as i32 {
+            for col in 0..COLS as i32 {
+                let context = format!(
+                    "{shape:?} {w}x{h} at ({x}, {y}) nudge {nudge} mirror {mirror}, row {row} col {col}"
+                );
+                let (r, c) = (row as usize, col as usize);
+                let touched = buffer.get_depth(r, c, 0) < FAR;
+                let inside = (x..x + w).contains(&col) && (y..y + h).contains(&row);
+                assert_eq!(touched, inside, "{context}");
+                if !inside {
+                    continue;
+                }
+                let mut u = ((col - x) as f32 + 0.5) / w as f32;
+                let mut v = ((row - y) as f32 + v_offset) / h as f32;
+                if mirror {
+                    (u, v) = (1.0 - u, 1.0 - v);
+                }
+                let uv = buffer.get_pix_buffer_content_at_row_col(r, c, 0).uv;
+                assert!(
+                    (uv.x - u).abs() < 1e-4 && (uv.y - v).abs() < 1e-4,
+                    "{context}: uv ({}, {}), expected ({u}, {v})",
+                    uv.x,
+                    uv.y
+                );
+            }
+        }
+    }
+
+    fn sweep(shape: Shape) {
+        // the second size is larger than the view: it crosses opposite borders at once
+        for (w, h, step) in [(5, 3, 1), (20, 13, 3)] {
+            for y in (-h..=ROWS as i32).step_by(step) {
+                for x in (-w..=COLS as i32).step_by(step) {
+                    for nudge in [0.0, 0.3, -0.3] {
+                        for mirror in [false, true] {
+                            check(shape, (x, y), (w, h), nudge, mirror);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quad_keeps_its_uv_across_every_border_and_corner() {
+        sweep(Shape::Quad);
+    }
+
+    #[test]
+    fn rect_keeps_its_uv_across_every_border_and_corner() {
+        sweep(Shape::Rect);
+    }
+
+    #[test]
+    fn a_shape_without_finite_corners_draws_nothing() {
+        for shape in [Shape::Quad, Shape::Rect] {
+            let buffer = draw(shape, (f32::NAN, 0.0), (4.0, 4.0));
+            assert_eq!(buffer.get_depth(1, 1, 0), FAR);
         }
     }
 }

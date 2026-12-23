@@ -47,6 +47,18 @@ impl fmt::Display for TextureUpdateError {
     }
 }
 
+/// Every slot of the buffer already holds a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureBufferFull {
+    pub max_size: usize,
+}
+
+impl fmt::Display for TextureBufferFull {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "texture buffer is full ({} slots)", self.max_size)
+    }
+}
+
 fn make_texture<const SIZE: usize>(
     width: usize,
     height: usize,
@@ -121,6 +133,35 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
             TextureType::AtlasCustom(_texture_atlas) => todo!(),
         }
     }
+
+    /// Index of the next free slot.
+    fn free_slot(&self) -> Result<usize, TextureBufferFull> {
+        if self.current_size >= self.max_size {
+            return Err(TextureBufferFull {
+                max_size: self.max_size,
+            });
+        }
+        Ok(self.current_size)
+    }
+
+    /// Texel at an exact column and row, without filtering. Row 0 is the first row of the
+    /// pixels. Out of range values wrap on a repeated axis and clamp on the others.
+    ///
+    /// An atlas gives the texels of its whole image. `None` for a slot without a texture
+    /// and for a noise texture, which has no texels.
+    pub fn texel(&self, idx: usize, col: i32, row: i32) -> Option<RGBA> {
+        if idx >= self.current_size {
+            return None;
+        }
+        match self.textures.get(idx)? {
+            TextureType::Custom(t) => t.texel(col, row),
+            TextureType::Fixed(t) => t.texel(col, row),
+            TextureType::AtlasCustom(atlas) => atlas.texture.texel(col, row),
+            TextureType::Atlas(atlas) => atlas.texture.texel(col, row),
+            TextureType::Noise(_) => None,
+        }
+    }
+
     pub fn add_texture_from_iter<I: IntoIterator<Item = RGBA>>(
         &mut self,
         width: usize,
@@ -129,10 +170,8 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
         repeat_width: bool,
         repeat_height: bool,
         filter_mode: FilterMode,
-    ) -> usize {
-        if self.current_size >= self.max_size {
-            panic!("Texture buffer is full");
-        }
+    ) -> Result<usize, TextureBufferFull> {
+        let slot = self.free_slot()?;
 
         let texture_type = make_texture::<SIZE>(
             width,
@@ -143,10 +182,10 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
             filter_mode,
         );
 
-        self.textures[self.current_size] = texture_type;
+        self.textures[slot] = texture_type;
         self.current_size += 1;
 
-        self.current_size - 1
+        Ok(slot)
     }
 
     /// Size and filter of a texture that [`Self::update_texture`] accepts.
@@ -190,16 +229,18 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
         Ok(())
     }
 
-    pub fn add_noise_texture(&mut self, seed: i32, int_config: i32) -> usize {
-        if self.current_size >= self.max_size {
-            panic!("Texture buffer is full");
-        }
+    pub fn add_noise_texture(
+        &mut self,
+        seed: i32,
+        int_config: i32,
+    ) -> Result<usize, TextureBufferFull> {
+        let slot = self.free_slot()?;
 
         let noise_texture = NoiseTexture::new(seed, int_config);
 
-        self.textures[self.current_size] = TextureType::Noise(noise_texture);
+        self.textures[slot] = TextureType::Noise(noise_texture);
         self.current_size += 1;
-        self.current_size - 1
+        Ok(slot)
     }
     pub fn add_atlas_texture_from_iter<I: IntoIterator<Item = RGBA>>(
         &mut self,
@@ -209,10 +250,8 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
         pix_size_height: usize,
         input: I,
         filter_mode: FilterMode,
-    ) -> usize {
-        if self.current_size >= self.max_size {
-            panic!("Texture buffer is full");
-        }
+    ) -> Result<usize, TextureBufferFull> {
+        let slot = self.free_slot()?;
 
         if width == SIZE && height == SIZE {
             let text = TextureType::Atlas(TextureAtlas {
@@ -220,7 +259,7 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
                 pix_size_width,
                 pix_size_height,
             });
-            self.textures[self.current_size] = text;
+            self.textures[slot] = text;
         } else {
             let text = TextureType::AtlasCustom(TextureAtlas {
                 texture: TextureCustom::<SIZE>::new(
@@ -235,10 +274,10 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
                 pix_size_height,
             });
 
-            self.textures[self.current_size] = text;
+            self.textures[slot] = text;
         }
         self.current_size += 1;
-        self.current_size - 1
+        Ok(slot)
     }
 }
 
@@ -252,13 +291,24 @@ impl<const SIZE: usize> crate::ttsl::TtslTextureEnv for TextureBuffer<SIZE> {
             return Vec4::new(0.0, 0.0, 0.0, 1.0);
         }
         let rgba = self.get_rgba_at_v(ui, &uv, 0);
-        Vec4::new(
-            rgba.r as f32 / 255.0,
-            rgba.g as f32 / 255.0,
-            rgba.b as f32 / 255.0,
-            rgba.a as f32 / 255.0,
-        )
+        rgba_to_vec4(rgba)
     }
+
+    fn fetch_tt_texel(&self, idx: i32, col: i32, row: i32) -> Vec4 {
+        usize::try_from(idx)
+            .ok()
+            .and_then(|idx| self.texel(idx, col, row))
+            .map_or_else(|| Vec4::new(0.0, 0.0, 0.0, 1.0), rgba_to_vec4)
+    }
+}
+
+fn rgba_to_vec4(rgba: RGBA) -> Vec4 {
+    Vec4::new(
+        rgba.r as f32 / 255.0,
+        rgba.g as f32 / 255.0,
+        rgba.b as f32 / 255.0,
+        rgba.a as f32 / 255.0,
+    )
 }
 
 #[cfg(test)]
@@ -282,6 +332,7 @@ mod tests {
                 false,
                 FilterMode::Nearest,
             );
+            let idx = idx.unwrap();
             let mut updated = texels(count, 2);
             updated[count - 1] = RGBA::new(9, 8, 7, 6);
             assert_eq!(buffer.update_texture(idx, &updated), Ok(()));
@@ -295,14 +346,9 @@ mod tests {
     #[test]
     fn update_refuses_bad_slots_and_sizes() {
         let mut buffer = TextureBuffer::<4>::new(4);
-        let idx = buffer.add_texture_from_iter(
-            2,
-            2,
-            texels(4, 1),
-            false,
-            false,
-            FilterMode::Nearest,
-        );
+        let idx = buffer
+            .add_texture_from_iter(2, 2, texels(4, 1), false, false, FilterMode::Nearest)
+            .unwrap();
         assert_eq!(
             buffer.update_texture(idx, &texels(5, 2)),
             Err(TextureUpdateError::SizeMismatch {
@@ -315,17 +361,151 @@ mod tests {
             buffer.update_texture(1, &texels(4, 2)),
             Err(TextureUpdateError::OutOfRange { idx: 1, count: 1 })
         );
-        let noise = buffer.add_noise_texture(1, 0);
+        let noise = buffer.add_noise_texture(1, 0).unwrap();
         assert_eq!(
             buffer.update_texture(noise, &texels(16, 2)),
             Err(TextureUpdateError::NotPlain { idx: noise })
         );
-        let atlas =
-            buffer.add_atlas_texture_from_iter(4, 4, 2, 2, texels(16, 1), FilterMode::Nearest);
+        let atlas = buffer
+            .add_atlas_texture_from_iter(4, 4, 2, 2, texels(16, 1), FilterMode::Nearest)
+            .unwrap();
         assert_eq!(
             buffer.update_texture(atlas, &texels(16, 2)),
             Err(TextureUpdateError::NotPlain { idx: atlas })
         );
-        assert_eq!(buffer.get_rgba_at(idx, 0.5, 0.5, 0), RGBA::new(1, 0, 0, 255));
+        assert_eq!(
+            buffer.get_rgba_at(idx, 0.5, 0.5, 0),
+            RGBA::new(1, 0, 0, 255)
+        );
+    }
+
+    /// `count` texels whose red is their position in the data.
+    fn numbered(count: usize) -> Vec<RGBA> {
+        (0..count).map(|i| RGBA::new(i as u8, 0, 0, 255)).collect()
+    }
+
+    fn add_numbered(
+        buffer: &mut TextureBuffer<4>,
+        (width, height): (usize, usize),
+        repeat_x: bool,
+        repeat_y: bool,
+    ) -> usize {
+        buffer
+            .add_texture_from_iter(
+                width,
+                height,
+                numbered(width * height),
+                repeat_x,
+                repeat_y,
+                FilterMode::Bilinear,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn texel_reads_each_position_exactly() {
+        let mut buffer = TextureBuffer::<4>::new(4);
+        for (width, height) in [(3, 2), (4, 4)] {
+            let idx = add_numbered(&mut buffer, (width, height), false, false);
+            for (i, expected) in numbered(width * height).into_iter().enumerate() {
+                let (col, row) = ((i % width) as i32, (i / width) as i32);
+                assert_eq!(buffer.texel(idx, col, row), Some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn texel_out_of_range_wraps_or_clamps_per_axis() {
+        let mut buffer = TextureBuffer::<4>::new(8);
+        let coords = [i32::MIN, -5, -1, 0, 3, 4, 9, i32::MAX];
+        for (width, height) in [(3, 2), (4, 4)] {
+            for (repeat_x, repeat_y) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                buffer.current_size = 0;
+                let idx = add_numbered(&mut buffer, (width, height), repeat_x, repeat_y);
+                let resolve = |value: i32, size: usize, repeat: bool| {
+                    let (value, size) = (value as i64, size as i64);
+                    if repeat {
+                        value.rem_euclid(size)
+                    } else {
+                        value.clamp(0, size - 1)
+                    }
+                };
+                for col in coords {
+                    for row in coords {
+                        let x = resolve(col, width, repeat_x);
+                        let y = resolve(row, height, repeat_y);
+                        let expected = (y * width as i64 + x) as u8;
+                        assert_eq!(buffer.texel(idx, col, row).unwrap().r, expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn texel_of_other_slots_does_not_panic() {
+        use crate::ttsl::TtslTextureEnv;
+
+        let black = Vec4::new(0.0, 0.0, 0.0, 1.0);
+        let mut buffer = TextureBuffer::<4>::new(8);
+        let empty = add_numbered(&mut buffer, (0, 0), true, false);
+        let noise = buffer.add_noise_texture(1, 0).unwrap();
+        for (width, height) in [(4, 4), (4, 2)] {
+            let atlas = buffer
+                .add_atlas_texture_from_iter(
+                    width,
+                    height,
+                    2,
+                    2,
+                    numbered(width * height),
+                    FilterMode::Nearest,
+                )
+                .unwrap();
+            assert_eq!(buffer.texel(atlas, 1, 1).unwrap().r, 5);
+            assert_eq!(buffer.texel(atlas, -1, -1).unwrap().r, 0);
+        }
+        for idx in [-1, empty as i32, noise as i32, 4, 8, i32::MAX] {
+            assert_eq!(buffer.fetch_tt_texel(idx, 0, 0), black);
+        }
+    }
+
+    #[test]
+    fn adding_to_a_full_buffer_is_an_error() {
+        let mut buffer = TextureBuffer::<4>::new(1);
+        let idx = add_numbered(&mut buffer, (2, 2), false, false);
+        let full = Err(TextureBufferFull { max_size: 1 });
+        for (width, height) in [(2, 2), (4, 4)] {
+            let texels = numbered(width * height);
+            assert_eq!(
+                buffer.add_texture_from_iter(
+                    width,
+                    height,
+                    texels.clone(),
+                    false,
+                    false,
+                    FilterMode::Nearest
+                ),
+                full
+            );
+            assert_eq!(
+                buffer.add_atlas_texture_from_iter(
+                    width,
+                    height,
+                    1,
+                    1,
+                    texels,
+                    FilterMode::Nearest
+                ),
+                full
+            );
+        }
+        assert_eq!(buffer.add_noise_texture(1, 0), full);
+        assert_eq!(
+            full.unwrap_err().to_string(),
+            "texture buffer is full (1 slots)"
+        );
+        assert_eq!(buffer.current_size, 1);
+        assert_eq!(buffer.texel(idx, 1, 1), Some(RGBA::new(3, 0, 0, 255)));
     }
 }

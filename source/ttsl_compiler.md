@@ -38,6 +38,8 @@ The shader entry function may still list `tt_FragCoord` (or other builtins above
 
 **User uniforms** — any other name referenced from shader code is declared the same way (string key → type in `globals_dict`). They use the **same register banks** as engine uniforms; the compiler picks concrete indices, and you must **seed** those slots before Cranelift runs.
 
+**Uniform arrays** — declare `(type, length)`, for example `{"u_centers": (glm.vec3, 8)}`. The compiler turns it into the uniforms `u_centers[0]` … `u_centers[7]`, each with its own register, and `u_centers[i]` in the source reads one of them, so the index must be a compile-time constant. `reg_settings.set_variable("u_centers", [...])` seeds all the elements, `set_variable("u_centers[2]", ...)` one of them. `set_shader_uniform` accepts the same two forms at run time; `get_shader_uniform` and `shader_uniforms` only know the element names.
+
 **Wiring user uniforms after `all_passes_compilation`**
 
 1. Put each uniform name and its **type object** in `globals_dict` (for example `{"u_color": glm.vec3, "u_uv_bias": glm.vec2}`).
@@ -123,7 +125,7 @@ def shade(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
 
 Compile it with the same `globals_dict={"tt_Time": float}` shape as the minimal example (no alternate `"time"` key).
 
-**Texture sampling:** `tt_texture(tex_index: int, coord: vec2) -> vec4` is lowered in the SSA IR. In `Shader` materials the Rust runtime passes the live `TextureBuffer` into the compiled function. `tt_texelFetch` is not implemented yet.
+**Texture sampling:** `tt_texture(tex_index: int, coord: vec2) -> vec4` is lowered in the SSA IR. In `Shader` materials the Rust runtime passes the live `TextureBuffer` into the compiled function. `tt_texel(tex_index: int, col: int, row: int) -> vec4` reads one exact texel the same way.
 
 **Light accessors:** `tt_lightCount()`, `tt_lightType(i)`, `tt_lightColor(i)`, `tt_lightDirection(i)`, `tt_lightPosition(i)`, and `tt_lightAttenuation(i)` are compiler built-ins (not `globals_dict` keys). Cranelift lowers them to libcalls against the bound `LightBuffer`. `RustRenderContext.render` updates view-space fields before material apply.
 
@@ -192,6 +194,7 @@ It tracks:
 Important methods:
 
 - `compile_stmt(...)`: compiles statements (`Assign`, `AnnAssign`, `If`, `Return`, etc.)
+- `compile_for(...)`: unrolls `for i in range(...)`; `IntConstantFolder` replaces the loop variable by its value and computes int constants
 - `compile_expr(...)`: compiles expressions (`BinOp`, `Call`, `Compare`, vector member access, ...)
 - `type_of(...)`: enforces type rules and resolves expression result types
 
@@ -227,11 +230,14 @@ This gives a cleaner representation for optimization/lowering and for determinis
 `PassPhiNodeLowering` removes SSA phi instructions by inserting edge copies.
 It handles critical edges by splitting them when needed.
 
-`RegisterAllocatorPass` then maps each typed temp to the typed register banks
-(`[T; 256]` per kind in Rust; the allocator walks indices `1..255` and reserves slots that
-must not alias material-bridge inputs such as default UV extrusion `v3` indices).
+`RegisterAllocatorPass` then gives a register number to each typed temp. Only the
+**inputs** (uniforms, built-ins, parameters) use a real register when the shader runs: they
+are allocated first, in the banks `[T; 256]` of Rust, and more than 255 per type is an
+error. Slots that would alias material-bridge inputs, such as the default UV extrusion
+`v3` indices, are reserved.
 
-Constants are also assigned registers, because final opcodes carry register ids rather than literal payloads.
+Constants and temporaries live in Cranelift values. Their numbers only appear in the
+bytecode dump and have no upper bound, so the length of a shader is not limited by registers.
 
 ## Back-end: bytecode emission
 
@@ -242,7 +248,9 @@ Constants are also assigned registers, because final opcodes carry register ids 
 - resolves block labels to instruction addresses for jumps
 - outputs fixed-width instruction words (6 integers each)
 
-Finally, instructions are flattened and packed into a `bytes` object.
+Finally, `pack_bytecode` packs the instructions into a `bytes` object, one byte per number.
+A jump address or register above 255 does not fit and is written as `255`; the exact numbers
+are in `CompilationStateResult.final_byte_code`. Nothing executes these bytes.
 
 ## Key files
 

@@ -47,7 +47,7 @@ These files are the contract; prefer them over memory or GLSL habits:
 
 ## What TTSL is
 
-TTSL is a **typed, Python-syntax shader subset** compiled to post-SSA IR (Cranelift) plus optional bytecode dumps. It is **not** full Python: no imports inside shader source, no `for` loops, no classes, no lambdas, no list/dict literals as language features. The compiler strips bare `print` and import statements from the parsed function body.
+TTSL is a **typed, Python-syntax shader subset** compiled to post-SSA IR (Cranelift) plus optional bytecode dumps. It is **not** full Python: no imports inside shader source, no `while` loops, no classes, no lambdas, no list/dict literals as language features. The compiler strips bare `print` and import statements from the parsed function body.
 
 - **Types:** `float`, `int`, `bool`, `vec2`, `vec3`, `vec4` (construct with `vec2(...)` / `glm.vec2(...)`).
 - **GLM:** host Python uses `from pyglm import glm`; in shaders prefer **`glm.sin`**, **`glm.vec4`**, etc. when that matches existing demos—many bare names (`sin`, `clamp`, `mod`) also work when listed below.
@@ -68,6 +68,7 @@ Annotate the return type: `-> tuple[vec4, vec4, int]`. List builtins as paramete
 |----------|-------|----------------|
 | **Per-cell inputs** | `tt_FragCoord`, `tt_FragPos`, `tt_Normal`, `tt_ViewPos`, `tt_TexCoord0`, `tt_TexCoord1`, `tt_FrontFacing`, `tt_FragDepth`, `tt_LineCoord`, `tt_PointCoord`, `tt_PrimitiveID` | **Do not** list—compiler + material bridge fill each pixel |
 | **Engine uniforms** | `tt_Time`, `tt_DeltaTime`, `tt_Frame`, `tt_Resolution`, `tt_Near`, `tt_Far` | **Include** each name the shader reads, mapped to `float`, `int`, or `glm.vec2` **type objects** (not runtime values) |
+| **Uniform arrays** | e.g. `u_centers` | `(glm.vec3, 8)`; read `u_centers[i]` with a literal or loop variable; `set_variable("u_centers", [...])`; elements are the uniforms `u_centers[0]`, ... |
 | **User uniforms** | e.g. `u_color`, `u_TextureIndex` | Same: name → type; after compile use `RegisterSettings.set_variable` and `register_seed=reg_settings.get_register_list()` on `ShaderPy` |
 
 `globals_dict` values are **types only**. Runtime values go through `set_variable`, `ShaderPy.*_reg`, and `MaterialBufferPy.set_shader_*` for engine uniforms. Details and examples: `source/ttsl_compiler.md`.
@@ -78,8 +79,14 @@ Use `GLOBAL_VAR_TT_TIME` from `tt3de.ttsl.compiler` in host Python when wiring `
 
 - **`tt_texture(texture_index: int, coord: vec2) -> vec4`** — filtered sample; pair with **`tt_TexCoord0`** / **`tt_TexCoord1`** or other `vec2` UVs.
 - Declare texture index in `globals_dict` as `int` (e.g. `"u_TextureIndex": int`) and `set_variable` before engine draw.
-- **`tt_texelFetch`:** specified in `source/ttsl.md` but **not** end-to-end in the compiler yet—do not use until shipped.
+- **`tt_texel(texture_index: int, col: int, row: int) -> vec4`** — one exact texel, no filter; row 0 is the first row; wraps or clamps per the repeat flags. The GLSL name `texelFetch` does not exist.
 - Sampling needs **`ShaderPy`** + **`TextureBuffer`** in a demo or test harness.
+
+### Previous frame
+
+- **`tt_previousFront(uv)`**, **`tt_previousBack(uv)`** `-> vec4`, **`tt_previousGlyph(uv) -> int`**: state kept by the renderer (trails, fog of war, automata). `tt_previousFrontAt(tt_FragCoord)` is the current cell.
+- First frame and after a resize: zeros and a space. Nothing to call from the host; see `source/ttsl.md`.
+- Engine side: `drawbuffer/previous_frame.rs`, `DrawBuffer::clear_canvas`. A new `tt_previous*` op enables the history by its name prefix.
 
 ### Transparency (critical)
 
@@ -89,7 +96,7 @@ When texels can be transparent, **mask in the shader**—return black (or your c
 
 Use this when writing shaders today. If something fails with `CompileError` or `NotImplementedError`, check **Pitfalls** before “fixing” the compiler.
 
-**Statements:** annotated assignment (`x: float = ...`), plain assignment, `if` / `elif` / `else`, `return` (triple only). Loops do not compile: unroll them from Python.
+**Statements:** annotated assignment (`x: float = ...`), plain assignment, `if` / `elif` / `else`, `for i in range(...)` (int constants only, unrolled by the compiler, at most 4096 steps in total), `return` (triple only).
 
 **Operators:** `+ - * /` on scalars and vectors; comparisons `> >= < <=` on two floats or two ints, `== !=` on ints only; `+ - *` on ints (no int `/`, no int/float mix); boolean `and` / `or` (operands must be `bool`—use comparisons, not `if x:` on floats).
 
@@ -100,12 +107,13 @@ Use this when writing shaders today. If something fails with `CompileError` or `
 | Unary math | `sin`, `cos`, `abs`, `floor`, `ceil`, `fract`, `normalize` |
 | Binary / n-ary | `mod`, `dot`, `length`, `min`, `max`, `clamp` (3 args), `mix` (3 args, float `t`) |
 | Conversion | `int(x)` (toward zero), `float(i)` |
-| Texture | `tt_texture` |
+| Texture | `tt_texture`, `tt_texel` |
+| Previous frame | `tt_previousFront`, `tt_previousBack`, `tt_previousGlyph` (uv 0..1, top row at 0); `...At` names take a column and row |
 | Lights | `tt_lightCount`, `tt_lightType`, `tt_lightColor`, `tt_lightDirection`, `tt_lightPosition`, `tt_lightAttenuation` |
 | Constructors | `vec2`, `vec3`, `vec4`, `glm.vec2`, `glm.vec3`, `glm.vec4` |
 | Swizzles | `.x`, `.y`, `.z`, `.w` on vectors |
 
-**Not supported (do not use in shaders):** `for`, `while`, `try`, classes, nested `def`, arbitrary Python calls, `sign`, `pow`, `tan`, `sqrt`, `smoothstep`, anything in `source/ttsl_roadmap.md`.
+**Not supported (do not use in shaders):** `while`, `break`, `continue`, `try`, classes, nested `def`, arbitrary Python calls, `sign`, `pow`, `tan`, `sqrt`, `smoothstep`, anything in `source/ttsl_roadmap.md`.
 
 ### Pitfalls (common author mistakes)
 
@@ -114,10 +122,11 @@ Use this when writing shaders today. If something fails with `CompileError` or `
 | `tan` | **Not shipped** |
 | `x * 2`, `x + i` | int and float do not mix — write `2.0`, `float(i)` |
 | `i / 2`, `i % 2`, `min(i, 3)` | Not on `int` — go through `float(i)` or an `if` |
+| `range(u_count)`, `u_centers[k]` with a computed `k` | Not compile-time constants — loop over the maximum and test `if i < u_count:` |
 | `while` | Crashes the compiler (`'Temp' object has no attribute 'index'`) |
 | Local `bool` | Fails in the compiler — put the test in the `if` (local `int` works) |
 | `v.x = 1.0` | Compiles but does nothing — rebuild the vector |
-| `tt_texelFetch` | **Not end-to-end** |
+| `tt_texelFetch` | Named **`tt_texel(index, col, row)`** in TTSL |
 | Name in `ttsl_roadmap.md` | Does not work yet |
 | `globals_dict` with `tt_FragCoord` | Wrong layer—per-cell builtins are implicit |
 | Expect alpha compositing after return | **Must** zero/mask colors in shader |

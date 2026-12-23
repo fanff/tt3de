@@ -77,6 +77,26 @@ class Test_AddTextTexture(unittest.TestCase):
         self.assertEqual(self.buffer.size(), 0)
 
 
+class Test_FullBuffer(unittest.TestCase):
+    def test_one_texture_too_many_is_a_value_error(self):
+        buffer = TextureBufferPy(32)
+        pixels = [(1, 2, 3, 4)]
+        for _ in range(32):
+            idx = buffer.add_texture(1, 1, pixels)
+        for add in (
+            lambda: buffer.add_texture(1, 1, pixels),
+            lambda: buffer.add_text_texture(["a"]),
+            lambda: buffer.add_atlas_texture_from_iter(1, 1, pixels, 1, 1),
+            lambda: buffer.add_noise_texture(1, 0),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                add()
+            self.assertEqual(str(ctx.exception), "texture buffer is full (32 slots)")
+        self.assertEqual(buffer.size(), 32)
+        buffer.update_texture(idx, [(5, 6, 7, 8)])
+        self.assertEqual(buffer.get_rgba_at(idx, 0.5, 0.5), (5, 6, 7, 8))
+
+
 class Test_UpdateTexture(unittest.TestCase):
     PIXELS = [(1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16)]
     RAW = bytes(range(1, 17))

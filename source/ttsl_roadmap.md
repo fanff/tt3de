@@ -9,7 +9,8 @@ GLSL as the reference. For what works today, and for replacements, see
 | Feature | Current state |
 |---|---|
 | `while` loops | Parsed, but the compiler crashes |
-| `for` loops | Not supported |
+| `break`, `continue`, `for` over a range known only at run time | Not supported |
+| Uniform array index computed by the shader | Not supported |
 | Local `bool` variables | Not supported |
 | `int` division and `%` | Not supported |
 | `==`, `!=` on floats, `not` | Not supported |
@@ -23,7 +24,6 @@ GLSL as the reference. For what works today, and for replacements, see
 |---|---|---|---|
 | `tan` | tan(x) -> T | Oscillation / waves | |
 | `sign` | sign(x) -> T | Sign | GLSL defines `sign(0)=0` |
-| tt_texelFetch | `tt_texelFetch(tex_index: int, texel: vec2) -> vec4` | Integer texel read (base mip) | Same role as **`texelFetch(..., ivec2 P, 0)`**; no lod parameter in TTSL; not implemented end-to-end in the compiler yet |
 | smoothstep | smoothstep(e0, e1, x) -> T | Smooth threshold | Hermite curve; output in [0..1] when e0<e1 |
 | step | step(edge, x) -> T | Hard threshold | Returns 0 or 1 (component-wise) |
 | pow | pow(x, y) -> T | Curves / gamma-like shaping | Be careful with negative bases |
