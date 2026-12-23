@@ -205,11 +205,27 @@ class RustRenderContext:
 
     def append_root(self, elem: Union["TT3DNode", "TT2DNode"]):
         """
-        Append a 3D node to the render context.
+        Append a 2D or 3D node to the render context.
 
         This will call the "insert_in" method on the object you are appending and
-        recursively on all its children.
+        recursively on all its children. If a buffer is too small for it, an error
+        is raised and nothing of the node stays in the context.
         """
+        from tt3de.tt_2dnodes import insert_with_rollback
 
+        insert_with_rollback(elem, self)
         self.roots_nodes.append(elem)
-        elem.insert_in(self)
+
+    def remove_root(self, elem: Union["TT3DNode", "TT2DNode"]):
+        """
+        Remove a node added with ``append_root``, with all its children.
+
+        The nodes stop being drawn from the next render. Their vertices, UVs,
+        geometries and transforms are released, and reused by the nodes inserted
+        later. The node can be appended again.
+
+        To remove a node that is not a root, use ``node.remove()`` or
+        ``parent.remove_child(node)``.
+        """
+        self.roots_nodes.remove(elem)
+        elem.remove_from(self)

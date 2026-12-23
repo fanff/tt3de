@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -12,8 +13,8 @@ use crate::{
     primitivbuffer::primitivbuffer::PrimitiveElements,
     texturebuffer::texture_buffer::TextureBuffer,
     ttsl::{
-        ir::TtslSsaModule,
-        jit::{compile_ttsl, compile_ttsl_json, CompiledShader, JitError},
+        ir::{IrTy, TtslSsaModule},
+        jit::{compile_ttsl, CompiledShader, JitError},
         Registers,
     },
     vertexbuffer::uv_buffer::UVBuffer,
@@ -38,7 +39,65 @@ pub struct ShaderMaterial {
     pub default_glyph: Option<u8>,
     pub blend_mode: BlendMode,
     pub glyph_policy: GlyphPolicy,
+    /// Type and register of every named input of the shader (uniforms and built-ins),
+    /// as listed by the compiled module. See [`ShaderMaterial::set_uniform`].
+    pub uniforms: Arc<HashMap<String, (IrTy, usize)>>,
 }
+
+/// A value for [`ShaderMaterial::set_uniform`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UniformValue {
+    Bool(bool),
+    I32(i32),
+    F32(f32),
+    V2(Vec2),
+    V3(Vec3),
+    V4(Vec4),
+}
+
+impl UniformValue {
+    pub fn ty(&self) -> IrTy {
+        match self {
+            UniformValue::Bool(_) => IrTy::Bool,
+            UniformValue::I32(_) => IrTy::I32,
+            UniformValue::F32(_) => IrTy::F32,
+            UniformValue::V2(_) => IrTy::V2,
+            UniformValue::V3(_) => IrTy::V3,
+            UniformValue::V4(_) => IrTy::V4,
+        }
+    }
+}
+
+/// Why [`ShaderMaterial::set_uniform`] refused a value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UniformError {
+    /// The shader has no input of that name.
+    Unknown(String),
+    /// The value is not of the type the shader declares.
+    TypeMismatch {
+        name: String,
+        expected: IrTy,
+        got: IrTy,
+    },
+}
+
+impl std::fmt::Display for UniformError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UniformError::Unknown(name) => write!(f, "the shader has no uniform named '{name}'"),
+            UniformError::TypeMismatch {
+                name,
+                expected,
+                got,
+            } => write!(
+                f,
+                "uniform '{name}' is declared as {expected:?}, got a {got:?} value"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UniformError {}
 
 #[derive(Clone)]
 pub struct ShaderSeedRegisters {
@@ -68,6 +127,32 @@ impl ShaderSeedRegisters {
     pub fn set_f32(&mut self, reg_id: usize, value: f32) {
         if reg_id < self.regs.f32_.len() {
             self.regs.f32_[reg_id] = value;
+        }
+    }
+
+    pub fn set_bool(&mut self, reg_id: usize, value: bool) {
+        if reg_id < self.regs.bool_.len() {
+            self.regs.bool_[reg_id] = value;
+        }
+    }
+
+    pub fn get_bool(&self, reg_id: usize) -> bool {
+        reg_id < self.regs.bool_.len() && self.regs.bool_[reg_id]
+    }
+
+    pub fn get_v3(&self, reg_id: usize) -> Vec3 {
+        if reg_id < self.regs.v3.len() {
+            self.regs.v3[reg_id]
+        } else {
+            Vec3::zeros()
+        }
+    }
+
+    pub fn get_v4(&self, reg_id: usize) -> Vec4 {
+        if reg_id < self.regs.v4.len() {
+            self.regs.v4[reg_id]
+        } else {
+            Vec4::zeros()
         }
     }
 
@@ -239,8 +324,18 @@ pub(crate) fn write_per_pixel_inputs_to_registers<const DEPTHLAYER: usize>(
 }
 
 impl ShaderMaterial {
-    fn with_compiled(compiled: CompiledShader) -> Self {
+    fn with_compiled(compiled: CompiledShader, ssa: &TtslSsaModule) -> Self {
+        let uniforms = ssa
+            .inputs
+            .iter()
+            .filter_map(|input| {
+                input
+                    .reg
+                    .map(|reg| (input.name.clone(), (input.ty, reg as usize)))
+            })
+            .collect();
         Self {
+            uniforms: Arc::new(uniforms),
             compiled: Arc::new(compiled),
             seed_regs: ShaderSeedRegisters::default(),
             input_binding: ShaderInputBinding::default(),
@@ -252,12 +347,58 @@ impl ShaderMaterial {
 
     /// Compile a post-SSA module; this is the production shader execute path.
     pub fn from_ssa(ssa: &TtslSsaModule) -> Result<Self, JitError> {
-        Ok(Self::with_compiled(compile_ttsl(ssa)?))
+        Ok(Self::with_compiled(compile_ttsl(ssa)?, ssa))
     }
 
     /// Parse dumped SSA JSON and compile it.
     pub fn from_ssa_json(json: &str) -> Result<Self, JitError> {
-        Ok(Self::with_compiled(compile_ttsl_json(json)?))
+        let ssa = TtslSsaModule::from_json(json).map_err(JitError::Ir)?;
+        Self::from_ssa(&ssa)
+    }
+
+    /// Changes the value of a uniform, by the name it has in the shader source.
+    ///
+    /// The value is written in the seed registers, like [`Self::set_time_seconds`], so it
+    /// applies from the next material pass and costs nothing per cell. The type must be
+    /// the declared one, except that an integer is accepted for a `float` uniform.
+    ///
+    /// Any named input can be written, but the engine overwrites the per-cell built-ins
+    /// (`tt_TexCoord0`, `tt_FragPos`, ...) for every cell.
+    pub fn set_uniform(&mut self, name: &str, value: UniformValue) -> Result<(), UniformError> {
+        let &(ty, reg) = self
+            .uniforms
+            .get(name)
+            .ok_or_else(|| UniformError::Unknown(name.to_string()))?;
+        match (ty, value) {
+            (IrTy::Bool, UniformValue::Bool(v)) => self.seed_regs.set_bool(reg, v),
+            (IrTy::I32, UniformValue::I32(v)) => self.seed_regs.set_i32(reg, v),
+            (IrTy::F32, UniformValue::F32(v)) => self.seed_regs.set_f32(reg, v),
+            (IrTy::F32, UniformValue::I32(v)) => self.seed_regs.set_f32(reg, v as f32),
+            (IrTy::V2, UniformValue::V2(v)) => self.seed_regs.set_v2(reg, v),
+            (IrTy::V3, UniformValue::V3(v)) => self.seed_regs.set_v3(reg, v),
+            (IrTy::V4, UniformValue::V4(v)) => self.seed_regs.set_v4(reg, v),
+            (expected, got) => {
+                return Err(UniformError::TypeMismatch {
+                    name: name.to_string(),
+                    expected,
+                    got: got.ty(),
+                })
+            }
+        }
+        Ok(())
+    }
+
+    /// Current value of a uniform in the seed registers, or `None` for an unknown name.
+    pub fn get_uniform(&self, name: &str) -> Option<UniformValue> {
+        let &(ty, reg) = self.uniforms.get(name)?;
+        Some(match ty {
+            IrTy::Bool => UniformValue::Bool(self.seed_regs.get_bool(reg)),
+            IrTy::I32 => UniformValue::I32(self.seed_regs.get_i32(reg)),
+            IrTy::F32 => UniformValue::F32(self.seed_regs.get_f32(reg)),
+            IrTy::V2 => UniformValue::V2(self.seed_regs.get_v2(reg)),
+            IrTy::V3 => UniformValue::V3(self.seed_regs.get_v3(reg)),
+            IrTy::V4 => UniformValue::V4(self.seed_regs.get_v4(reg)),
+        })
     }
 
     /// Identity shader: return the V4/V4/I32 values already in the named register slots.
@@ -569,6 +710,65 @@ mod tests {
         assert_eq!(canvas_cell.front_color, Color::new(51, 102, 153, 255));
         assert_eq!(canvas_cell.back_color, Color::new(51, 102, 153, 255));
         assert_eq!(canvas_cell.glyph, 99);
+    }
+
+    #[test]
+    fn test_set_uniform_by_name_writes_the_declared_register() {
+        // `passthrough_ret` names its three inputs "front", "back" and "glyph".
+        let mut shader = ShaderMaterial::passthrough_ret(7, 8, 9);
+        shader
+            .set_uniform("front", UniformValue::V4(vec4(0.2, 0.4, 0.6, 1.0)))
+            .unwrap();
+        shader.set_uniform("glyph", UniformValue::I32(65)).unwrap();
+        assert_eq!(shader.seed_regs.get_v4(7), vec4(0.2, 0.4, 0.6, 1.0));
+        assert_eq!(shader.seed_regs.get_i32(9), 65);
+        assert_eq!(shader.get_uniform("glyph"), Some(UniformValue::I32(65)));
+        assert_eq!(shader.get_uniform("nope"), None);
+    }
+
+    #[test]
+    fn test_set_uniform_refuses_unknown_names_and_wrong_types() {
+        let mut shader = ShaderMaterial::passthrough_ret(7, 8, 9);
+        assert_eq!(
+            shader.set_uniform("u_missing", UniformValue::F32(1.0)),
+            Err(UniformError::Unknown("u_missing".to_string()))
+        );
+        assert_eq!(
+            shader.set_uniform("glyph", UniformValue::F32(1.0)),
+            Err(UniformError::TypeMismatch {
+                name: "glyph".to_string(),
+                expected: IrTy::I32,
+                got: IrTy::F32,
+            })
+        );
+        assert_eq!(shader.seed_regs.get_i32(9), 0);
+    }
+
+    #[test]
+    fn test_set_uniform_is_rendered_on_the_next_pass() {
+        let depth_cell: DepthBufferCell<f32, 2> = DepthBufferCell::new();
+        let pixinfo = PixInfo::new();
+        let primitive_element = PrimitiveElements::Triangle3D(PTriangle3D::zero());
+        let texture_buffer: TextureBuffer<16> = TextureBuffer::new(1);
+        let uv_buffer: UVBuffer<f32> = UVBuffer::new(4);
+        let mut shader = ShaderMaterial::passthrough_ret(7, 7, 9);
+        shader
+            .set_uniform("front", UniformValue::V4(vec4(0.0, 1.0, 0.0, 1.0)))
+            .unwrap();
+
+        // a new material pass, as `apply_material_on` starts one
+        super::test_only_force_tls_shader_cache_miss();
+        let mut cell = CanvasCell::default();
+        shader.render_mat(
+            &mut cell,
+            &depth_cell,
+            0,
+            &pixinfo,
+            &primitive_element,
+            &texture_buffer,
+            &uv_buffer,
+        );
+        assert_eq!(cell.front_color, Color::new(0, 255, 0, 255));
     }
 
     #[test]

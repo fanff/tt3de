@@ -19,8 +19,30 @@ impl TransformPackPy {
     fn clear(&mut self) {
         self.data.clear()
     }
+    /// Number of slots in use or freed below the last used one: the valid ids are
+    /// ``0 .. node_count()``.
     fn node_count(&self) -> usize {
         self.data.current_count
+    }
+
+    /// Number of transforms in use (removed ones are not counted).
+    fn used_count(&self) -> usize {
+        self.data.used_count()
+    }
+
+    fn capacity(&self) -> usize {
+        self.data.max_node_count
+    }
+
+    /// True when ``add_node_transform`` has no slot left.
+    fn is_full(&self) -> bool {
+        self.data.is_full()
+    }
+
+    /// Free the transform of a removed node; the next ``add_node_transform`` may reuse
+    /// its id. Returns False when ``idx`` is not a transform in use.
+    fn remove_node_transform(&mut self, idx: usize) -> bool {
+        self.data.remove_node_transform(idx)
     }
     fn add_node_transform(&mut self, py: Python, value: Py<PyAny>) -> usize {
         let m4 = convert_pymat4(py, &value);

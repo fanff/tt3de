@@ -1,5 +1,5 @@
 use nalgebra_glm::{Mat4, Vec2, Vec3, Vec4};
-use pyo3::{prelude::*, types::PyTuple};
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyTuple};
 
 use crate::{
     utils::{convert_glm_vec2, convert_glm_vec3},
@@ -30,8 +30,121 @@ impl VertexBufferPy {
         (&mut self.buffer3d, &mut self.uv_array, &mut self.buffer2d)
     }
 }
+/// Reserves a range in `buffer` and writes `points` in it.
+fn add_vertices(
+    buffer: &mut VertexBuffer<Vec4>,
+    points: &[(f32, f32, f32)],
+    what: &str,
+) -> PyResult<usize> {
+    let start = buffer.alloc(points.len()).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "the {what} vertex buffer is full: {} vertices do not fit ({} of {} used, {} of them free but scattered); give the render context a larger buffer",
+            points.len(),
+            buffer.len(),
+            buffer.capacity(),
+            buffer.free_count(),
+        ))
+    })?;
+    for (offset, &(x, y, z)) in points.iter().enumerate() {
+        buffer.set_vertex(&Vec4::new(x, y, z, 1.0), start + offset);
+    }
+    Ok(start)
+}
+
+type UvTriplet = ((f32, f32), (f32, f32), (f32, f32));
+
 #[pymethods]
 impl VertexBufferPy {
+    /// Add contiguous UV triplets and return the index of the first one. Released
+    /// triplets are reused when a range of that size is free.
+    fn add_uvs(&mut self, uvs: Vec<UvTriplet>) -> usize {
+        let start = self.uv_array.alloc(uvs.len());
+        for (offset, (a, b, c)) in uvs.iter().enumerate() {
+            self.uv_array.set_uv_triplet(
+                start + offset,
+                &Vec2::new(a.0, a.1),
+                &Vec2::new(b.0, b.1),
+                &Vec2::new(c.0, c.1),
+            );
+        }
+        start
+    }
+
+    /// Release ``count`` UV triplets from ``start``. Returns False, and does nothing,
+    /// for a range that is out of the buffer or already released.
+    fn free_uvs(&mut self, start: usize, count: usize) -> bool {
+        self.uv_array.release(start, count)
+    }
+
+    /// Add contiguous 2D vertices ``(x, y, z)`` and return the index of the first one.
+    /// Released vertices are reused when a range of that size is free.
+    fn add_2d_vertices(&mut self, points: Vec<(f32, f32, f32)>) -> PyResult<usize> {
+        add_vertices(&mut self.buffer2d, &points, "2D")
+    }
+
+    /// Release ``count`` 2D vertices from ``start``. Returns False, and does nothing,
+    /// for a range that is out of the buffer or already released.
+    fn free_2d_vertices(&mut self, start: usize, count: usize) -> bool {
+        self.buffer2d.release(start, count)
+    }
+
+    /// Add contiguous 3D vertices ``(x, y, z)`` and return the index of the first one.
+    /// Released vertices are reused when a range of that size is free.
+    fn add_3d_vertices(&mut self, points: Vec<(f32, f32, f32)>) -> PyResult<usize> {
+        add_vertices(&mut self.buffer3d, &points, "3D")
+    }
+
+    /// Release ``count`` 3D vertices from ``start``. Returns False, and does nothing,
+    /// for a range that is out of the buffer or already released.
+    fn free_3d_vertices(&mut self, start: usize, count: usize) -> bool {
+        self.buffer3d.release(start, count)
+    }
+
+    /// Add contiguous triangles, each with its UV triplet and its normal.
+    ///
+    /// ``triangles`` holds vertex indices (2D or 3D, depending on the polygon that will
+    /// use them). Returns ``(uv_start, triangle_start)``.
+    fn add_triangles(
+        &mut self,
+        triangles: Vec<(usize, usize, usize)>,
+        uvs: Vec<UvTriplet>,
+        normals: Vec<(f32, f32, f32)>,
+    ) -> PyResult<(usize, usize)> {
+        if triangles.len() != uvs.len() || triangles.len() != normals.len() {
+            return Err(PyValueError::new_err(format!(
+                "add_triangles needs one UV triplet and one normal per triangle: got {} triangles, {} UV triplets, {} normals",
+                triangles.len(),
+                uvs.len(),
+                normals.len()
+            )));
+        }
+        let triangle_start = self.triangle_buffer3d.alloc(triangles.len());
+        for (offset, (&(v0, v1, v2), &(nx, ny, nz))) in
+            triangles.iter().zip(normals.iter()).enumerate()
+        {
+            self.triangle_buffer3d.set_triangle(
+                triangle_start + offset,
+                v0,
+                v1,
+                v2,
+                Vec3::new(nx, ny, nz),
+            );
+        }
+        Ok((self.add_uvs(uvs), triangle_start))
+    }
+
+    /// Release ``count`` triangles from ``triangle_start`` and their UV triplets from
+    /// ``uv_start``, as returned by ``add_triangles``.
+    fn free_triangles(&mut self, uv_start: usize, triangle_start: usize, count: usize) -> bool {
+        let triangles = self.triangle_buffer3d.release(triangle_start, count);
+        let uvs = self.uv_array.release(uv_start, count);
+        triangles && uvs
+    }
+
+    fn get_triangle_count(&self) -> usize {
+        self.triangle_buffer3d.len()
+    }
+
     #[new]
     fn new(buffer3d_size: usize, uv_array_size: usize, buffer2d_size: usize) -> VertexBufferPy {
         VertexBufferPy {

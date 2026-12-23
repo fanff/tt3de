@@ -51,11 +51,35 @@ impl GeometryBufferPy {
     }
 
     fn clear(&mut self) {
-        self.buffer.current_size = 0;
+        self.buffer.clear();
     }
 
+    /// Number of slots in use or freed below the last used one: the valid ids are
+    /// ``0 .. geometry_count()``.
     fn geometry_count(&self) -> usize {
         self.buffer.current_size
+    }
+
+    /// Number of geometries in use (removed ones are not counted).
+    fn used_count(&self) -> usize {
+        self.buffer.used_count()
+    }
+
+    fn capacity(&self) -> usize {
+        self.buffer.max_size
+    }
+
+    /// True when the ``add_*`` methods have no slot left: they then add nothing.
+    fn is_full(&self) -> bool {
+        self.buffer.is_full()
+    }
+
+    /// Remove a geometry: it is not drawn any more, and the next ``add_*`` call may
+    /// reuse its id. Returns False when ``geom_idx`` is not a geometry in use.
+    ///
+    /// The vertices and UVs it used are not released: see ``VertexBufferPy.free_*``.
+    fn remove_geometry(&mut self, geom_idx: usize) -> bool {
+        self.buffer.remove(geom_idx)
     }
     #[pyo3(signature = (p_idx, uv_idx, node_id, material_id, transparent=false))]
     fn add_point_3d(
@@ -186,6 +210,7 @@ impl GeometryBufferPy {
             GeomElement::Line2D(points) => {
                 points.geom_ref.material_id = new_material_id;
             }
+            GeomElement::Empty => {}
         }
     }
 }
@@ -194,6 +219,9 @@ fn geometry_into_dict(py: Python, pi: &GeomElement) -> Py<PyDict> {
     let dict = PyDict::new(py);
 
     match pi {
+        GeomElement::Empty => {
+            dict.set_item("_type", "Empty").unwrap();
+        }
         GeomElement::Rect2D(pi) => {
             dict.set_item("_type", "Rect2D").unwrap();
             dict.set_item("geom_ref", geometry_ref_into_dict(py, &pi.geom_ref))

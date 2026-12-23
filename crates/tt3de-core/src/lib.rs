@@ -1,4 +1,5 @@
 pub mod drawbuffer;
+pub mod free_ranges;
 pub mod geombuffer;
 pub mod lightbuffer;
 pub mod material;

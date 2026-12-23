@@ -1,9 +1,13 @@
 use nalgebra_glm::{Number, TVec2};
 
+use crate::free_ranges::FreeRanges;
+
 #[derive(Debug)]
 pub struct UVBuffer<UVACC: Number> {
     pub uv_array: Vec<TVec2<UVACC>>,
     pub uv_size: usize,
+    /// Released ranges, counted in triplets like `uv_size`.
+    free: FreeRanges,
 }
 
 impl Default for UVBuffer<f32> {
@@ -17,7 +21,44 @@ impl<UVACC: Number> UVBuffer<UVACC> {
         UVBuffer {
             uv_array: Vec::with_capacity(initial_capacity * 3), // Each "UV" is a triplet
             uv_size: 0,
+            free: FreeRanges::new(),
         }
+    }
+
+    /// Reserves `count` contiguous UV triplets and returns the index of the first one:
+    /// a released range when one fits, new triplets at the end otherwise.
+    pub fn alloc(&mut self, count: usize) -> usize {
+        if let Some(start) = self.free.take(count) {
+            return start;
+        }
+        let start = self.uv_size;
+        self.uv_size += count;
+        self.uv_array.resize(self.uv_size * 3, TVec2::zeros());
+        start
+    }
+
+    /// Writes the triplet `idx`, which must have been reserved.
+    pub fn set_uv_triplet(
+        &mut self,
+        idx: usize,
+        uva: &TVec2<UVACC>,
+        uvb: &TVec2<UVACC>,
+        uvc: &TVec2<UVACC>,
+    ) {
+        let base_idx = idx * 3;
+        self.uv_array[base_idx] = *uva;
+        self.uv_array[base_idx + 1] = *uvb;
+        self.uv_array[base_idx + 2] = *uvc;
+    }
+
+    /// Releases `count` triplets from `start`, so that [`Self::alloc`] can reuse them.
+    pub fn release(&mut self, start: usize, count: usize) -> bool {
+        if start + count > self.uv_size || !self.free.release(start, count) {
+            return false;
+        }
+        self.uv_size = self.free.trim(self.uv_size);
+        self.uv_array.truncate(self.uv_size * 3);
+        true
     }
 
     pub fn set_uv(&mut self, uv: &TVec2<UVACC>, idx: usize) {
@@ -54,5 +95,35 @@ impl<UVACC: Number> UVBuffer<UVACC> {
     pub fn clear(&mut self) {
         self.uv_size = 0;
         self.uv_array.clear(); // Clear the Vec, maintaining its capacity
+        self.free.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra_glm::vec2;
+
+    use super::UVBuffer;
+
+    #[test]
+    fn released_triplets_are_reused() {
+        let mut buffer: UVBuffer<f32> = UVBuffer::new(4);
+        let single = buffer.add_uv(&vec2(0.0, 0.0), &vec2(1.0, 0.0), &vec2(1.0, 1.0));
+        let pair = buffer.alloc(2);
+        let last = buffer.alloc(1);
+        assert_eq!((single, pair, last), (0, 1, 3));
+        buffer.set_uv_triplet(2, &vec2(0.1, 0.2), &vec2(0.3, 0.4), &vec2(0.5, 0.6));
+        assert_eq!(buffer.get_uv(2).1, &vec2(0.3, 0.4));
+
+        assert!(buffer.release(pair, 2));
+        assert!(!buffer.release(pair, 2));
+        assert_eq!(buffer.uv_size, 4);
+        assert_eq!(buffer.alloc(2), 1);
+
+        assert!(buffer.release(last, 1));
+        assert_eq!(buffer.uv_size, 3);
+        assert_eq!(buffer.uv_array.len(), 9);
+        // a plain append lands after what is left
+        assert_eq!(buffer.add_uv(&vec2(0.0, 0.0), &vec2(0.0, 0.0), &vec2(0.0, 0.0)), 3);
     }
 }

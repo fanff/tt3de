@@ -5,7 +5,18 @@ from pyglm import glm
 
 from tt3de.points import Point2D, Point3D
 from tt3de.render_context_rust import RustRenderContext
-from tt3de.tt_2dnodes import DirtyProcessor, TreeNode, WithMaterialID
+from tt3de.tt_2dnodes import (
+    DirtyProcessor,
+    TreeNode,
+    WithMaterialID,
+    absolute_triangles,
+    add_node_transform,
+    check_geometry_room,
+    own_geometry,
+    take_3d_vertices,
+    take_triangles,
+    take_uvs,
+)
 from tt3de.utils import p2d_tovec2, random_node_id
 
 
@@ -21,7 +32,6 @@ class TT3DNode(TreeNode, DirtyProcessor):
         )
         self.global_transform_dirty: bool = True
         self.global_transform_matrix: glm.mat4 = self.local_transform
-        self.node_id = None
         self.elements: List[TT3DNode] = []
         self.parent: TT3DNode = None
 
@@ -29,9 +39,13 @@ class TT3DNode(TreeNode, DirtyProcessor):
         """
         Adds a child element to the list of elements.
 
+        When this node is already in a render context, the child is inserted in it
+        right away.
+
         Args:
             child: The child element to be added.
         """
+        child.global_transform_dirty = True
         super().add_child(child)
 
     def global_transform(self) -> glm.mat4:
@@ -78,10 +92,8 @@ class TT3DNode(TreeNode, DirtyProcessor):
         """
         if self.node_id is not None:
             raise ValueError("Already inserted in context")
+        self.node_id = add_node_transform(rc, self.global_transform_matrix)
         self.rc = rc
-        self.node_id = rc.transform_buffer.add_node_transform(
-            self.global_transform_matrix
-        )
         self.global_transform_dirty = True
 
         for e in self.elements:
@@ -154,21 +166,15 @@ class TT3DPolygon(WithMaterialID, TT3DNode):
         assert rc.geometry_buffer is not None
         assert self.node_id is not None
 
+        check_geometry_room(rc)
         # insert all vertices
-        vertex_index_list = [
-            rc.vertex_buffer.add_3d_vertex(p3d.x, p3d.y, p3d.z)
-            for p3d in self.vertex_list
-        ]
-        start_idx = vertex_index_list[0]
+        start_idx = take_3d_vertices(self, rc, self.vertex_list)
 
         # insert all triangles
         triangle_count = len(self.triangles)
         assert triangle_count == len(self.uvmap)
-        triangle_start = None
-        start_uv = None
-        for triangle_idx, ((uva, uvb, uvc), (idx_a, idx_b, idx_c)) in enumerate(
-            zip(self.uvmap, self.triangles)
-        ):
+        normals = []
+        for idx_a, idx_b, idx_c in self.triangles:
             pa = self.vertex_list[idx_a]
             pb = self.vertex_list[idx_b]
             pc = self.vertex_list[idx_c]
@@ -177,24 +183,20 @@ class TT3DPolygon(WithMaterialID, TT3DNode):
             normal = glm.normalize(glm.cross(ab, ac))
             if self.flipped_normals:
                 normal = -normal
-            uv_idx, triangle_idx = rc.vertex_buffer.add_3d_triangle(
-                vertex_index_list[idx_a],
-                vertex_index_list[idx_b],
-                vertex_index_list[idx_c],
-                p2d_tovec2(uva),
-                p2d_tovec2(uvb),
-                p2d_tovec2(uvc),
-                normal=normal,
-            )
-            if start_uv is None:
-                start_uv = uv_idx
-            if triangle_start is None:
-                triangle_start = triangle_idx
-        assert start_uv is not None
-        assert triangle_start is not None
+            normals.append((normal.x, normal.y, normal.z))
+        start_uv, triangle_start = take_triangles(
+            self,
+            rc,
+            absolute_triangles(start_idx, len(self.vertex_list), self.triangles),
+            [
+                ((uva.x, uva.y), (uvb.x, uvb.y), (uvc.x, uvc.y))
+                for uva, uvb, uvc in self.uvmap
+            ],
+            normals,
+        )
         self.geom_id = rc.geometry_buffer.add_polygon_3d(
             start_idx,
-            len(vertex_index_list),
+            len(self.vertex_list),
             start_uv,
             triangle_start,
             triangle_count,
@@ -202,6 +204,7 @@ class TT3DPolygon(WithMaterialID, TT3DNode):
             self.material_id,
             self.transparent,
         )
+        own_geometry(self, rc)
 
 
 class TT3DPoint(WithMaterialID, TT3DNode):
@@ -221,24 +224,22 @@ class TT3DPoint(WithMaterialID, TT3DNode):
         super().insert_in(rc)
         assert self.node_id is not None
 
-        start_idx = None
-        for p3d in self.vertex_list:
-            vertex_idx = rc.vertex_buffer.add_3d_vertex(p3d.x, p3d.y, p3d.z)
-            if start_idx is None:
-                start_idx = vertex_idx
-
-        start_uv = None
-        for uva, uvb, uvc in self.uvmap:
-            idx = rc.vertex_buffer.add_uv(
-                p2d_tovec2(uva), p2d_tovec2(uvb), p2d_tovec2(uvc)
-            )
-            if start_uv is None:
-                start_uv = idx
-        assert start_idx is not None
-        assert start_uv is not None
+        assert self.vertex_list
+        assert self.uvmap
+        check_geometry_room(rc)
+        start_idx = take_3d_vertices(self, rc, self.vertex_list)
+        start_uv = take_uvs(
+            self,
+            rc,
+            [
+                ((uva.x, uva.y), (uvb.x, uvb.y), (uvc.x, uvc.y))
+                for uva, uvb, uvc in self.uvmap
+            ],
+        )
         self.geom_id = rc.geometry_buffer.add_point_3d(
             start_idx, start_uv, self.node_id, self.material_id, self.transparent
         )
+        own_geometry(self, rc)
 
 
 class TT3DLine(WithMaterialID, TT3DNode):
@@ -256,22 +257,25 @@ class TT3DLine(WithMaterialID, TT3DNode):
 
     def insert_in(self, rc: "RustRenderContext"):
         super().insert_in(rc)
-        self.vertex_indices = [
-            rc.vertex_buffer.add_3d_vertex(p3d.x, p3d.y, p3d.z)
-            for p3d in self.vertex_list
-        ]
-        self.segment_idx = [
-            rc.vertex_buffer.add_uv(
-                glm.vec2(uva.x, uva.y), glm.vec2(uvb.x, uvb.y), glm.vec2(0.0, 0.0)
-            )
-            for (uva, uvb) in self.segment_uv
-        ]
+        check_geometry_room(rc)
+        start = take_3d_vertices(self, rc, self.vertex_list)
+        self.vertex_indices = list(range(start, start + len(self.vertex_list)))
+        uv_start = take_uvs(
+            self,
+            rc,
+            [
+                ((uva.x, uva.y), (uvb.x, uvb.y), (0.0, 0.0))
+                for uva, uvb in self.segment_uv
+            ],
+        )
+        self.segment_idx = list(range(uv_start, uv_start + len(self.segment_uv)))
         assert self.node_id is not None
         self.geom_id = rc.geometry_buffer.add_line3d(
-            self.vertex_indices[0],
+            start,
             len(self.vertex_list),
-            self.segment_idx[0],
+            uv_start,
             self.node_id,
             self.material_id,
             self.transparent,
         )
+        own_geometry(self, rc)

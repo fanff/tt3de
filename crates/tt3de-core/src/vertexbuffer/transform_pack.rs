@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use nalgebra_glm::{Mat4, Vec3};
 
 pub struct TransformPack {
@@ -9,6 +11,8 @@ pub struct TransformPack {
 
     pub max_node_count: usize,
     pub current_count: usize,
+    /// Slots below `current_count` whose node was removed; reused lowest first.
+    free: BTreeSet<usize>,
 }
 
 impl TransformPack {
@@ -24,14 +28,44 @@ impl TransformPack {
             environment_light: v3,
             max_node_count: max_node,
             current_count: 0,
+            free: BTreeSet::new(),
         }
     }
 
     pub fn clear(&mut self) {
-        self.current_count = 0
+        self.current_count = 0;
+        self.free.clear();
+    }
+
+    /// `true` when [`Self::add_node_transform`] has no slot left.
+    pub fn is_full(&self) -> bool {
+        self.free.is_empty() && self.current_count >= self.max_node_count
+    }
+
+    /// Number of transforms in use.
+    pub fn used_count(&self) -> usize {
+        self.current_count - self.free.len()
+    }
+
+    /// Frees the slot of a removed node, for a later [`Self::add_node_transform`].
+    ///
+    /// Returns `false` for a slot that is not in use.
+    pub fn remove_node_transform(&mut self, node_id: usize) -> bool {
+        if node_id >= self.current_count || self.free.contains(&node_id) {
+            return false;
+        }
+        self.free.insert(node_id);
+        while self.current_count > 0 && self.free.remove(&(self.current_count - 1)) {
+            self.current_count -= 1;
+        }
+        true
     }
 
     pub fn add_node_transform(&mut self, m4: Mat4) -> usize {
+        if let Some(node_id) = self.free.pop_first() {
+            self.model_transforms[node_id] = m4;
+            return node_id;
+        }
         if self.current_count >= self.max_node_count {
             return self.current_count;
         }
@@ -46,5 +80,48 @@ impl TransformPack {
 
     pub fn get_node_transform(&self, node_id: usize) -> &Mat4 {
         &self.model_transforms[node_id]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra_glm::Mat4;
+
+    use super::TransformPack;
+
+    #[test]
+    fn removed_slots_are_reused_lowest_first() {
+        let mut pack = TransformPack::new(4);
+        for _ in 0..4 {
+            pack.add_node_transform(Mat4::identity());
+        }
+        assert!(pack.is_full());
+        // full: the returned id is not a valid slot
+        assert_eq!(pack.add_node_transform(Mat4::identity()), 4);
+
+        assert!(pack.remove_node_transform(2));
+        assert!(pack.remove_node_transform(0));
+        assert!(!pack.remove_node_transform(0));
+        assert!(!pack.remove_node_transform(9));
+        assert_eq!(pack.used_count(), 2);
+        assert!(!pack.is_full());
+
+        let moved = Mat4::new_scaling(3.0);
+        assert_eq!(pack.add_node_transform(moved), 0);
+        assert_eq!(pack.get_node_transform(0), &moved);
+        assert_eq!(pack.add_node_transform(Mat4::identity()), 2);
+        assert!(pack.is_full());
+    }
+
+    #[test]
+    fn removing_the_last_slots_shrinks_the_count() {
+        let mut pack = TransformPack::new(4);
+        for _ in 0..3 {
+            pack.add_node_transform(Mat4::identity());
+        }
+        assert!(pack.remove_node_transform(1));
+        assert!(pack.remove_node_transform(2));
+        assert_eq!(pack.current_count, 1);
+        assert_eq!(pack.used_count(), 1);
     }
 }

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 import math
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from pyglm import glm
 
@@ -11,10 +11,42 @@ if TYPE_CHECKING:
     from tt3de.render_context_rust import RustRenderContext
 
 from tt3de.points import Point2D, Point3D
-from tt3de.utils import (
-    p2d_tovec2,
-    random_node_id,
-)
+from tt3de.utils import random_node_id
+
+
+def insert_with_rollback(node: "TreeNode", rc: "RustRenderContext") -> None:
+    """Insert ``node`` in ``rc``; if a buffer is full, release what it took and raise."""
+    # Checked first: the rollback below must not release a node that was already in.
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.node_id is not None:
+            raise ValueError("Already inserted in context")
+        pending.extend(current.elements)
+    try:
+        node.insert_in(rc)
+    except Exception:
+        node.remove_from(rc)
+        raise
+
+
+def add_node_transform(rc: "RustRenderContext", matrix: glm.mat4) -> int:
+    """Take a slot of the transform buffer, or raise when there is none left."""
+    if rc.transform_buffer.is_full():
+        raise RuntimeError(
+            f"the transform buffer is full ({rc.transform_buffer.capacity()} nodes): "
+            "create the view or the render context with a larger transform_buffer_size"
+        )
+    return rc.transform_buffer.add_node_transform(matrix)
+
+
+def check_geometry_room(rc: "RustRenderContext") -> None:
+    """Raise when the geometry buffer cannot take one more geometry."""
+    if rc.geometry_buffer.is_full():
+        raise RuntimeError(
+            f"the geometry buffer is full ({rc.geometry_buffer.capacity()} geometries): "
+            "create the view or the render context with a larger geometry_buffer_size"
+        )
 
 
 class TreeNode:
@@ -25,16 +57,71 @@ class TreeNode:
         # will be set when added to a parent node
         self.parent: TreeNode = None
         self.rc: "RustRenderContext" = None
+        # will be set when inserted in the render context
+        self.node_id: int | None = None
+        # one callback per range this node took in the buffers of the render context
+        self._releases: List[Callable[[], None]] = []
 
     def add_child(self, child: "TreeNode"):
         """
         Adds a child element to the list of elements.
+
+        When this node is already in a render context, the child (and its own
+        children) is inserted in it right away, and is drawn from the next frame.
 
         Args:
             child: The child element to be added.
         """
         child.parent = self
         self.elements.append(child)
+        if self.rc is not None and child.node_id is None:
+            try:
+                insert_with_rollback(child, self.rc)
+            except Exception:
+                self.elements.remove(child)
+                child.parent = None
+                raise
+
+    def remove_child(self, child: "TreeNode"):
+        """
+        Removes a child from this node, and from the render context if it is in one.
+
+        The child and its own children stop being drawn, and what they took in the
+        buffers of the render context (vertices, UVs, geometry, transform) is free for
+        other nodes. The child keeps its children and can be added again later.
+        """
+        self.elements.remove(child)
+        child.parent = None
+        if child.rc is not None:
+            child.remove_from(child.rc)
+
+    def remove(self):
+        """
+        Removes this node from its parent, or from the render context if it is a root.
+
+        See ``remove_child``. Does nothing for a node that is in neither.
+        """
+        if self.parent is not None:
+            self.parent.remove_child(self)
+        elif self.rc is not None:
+            self.rc.remove_root(self)
+
+    def remove_from(self, rc: "RustRenderContext"):
+        """
+        Releases what this node and its children took in the render context.
+
+        This is the counterpart of ``insert_in``. It does not detach the node from
+        its parent: call ``remove``, ``remove_child`` or ``rc.remove_root`` instead.
+        """
+        for child in self.elements:
+            child.remove_from(rc)
+        for release in reversed(self._releases):
+            release()
+        self._releases.clear()
+        if self.node_id is not None:
+            rc.transform_buffer.remove_node_transform(self.node_id)
+        self.node_id = None
+        self.rc = None
 
     def parent_chain_iterator(self):
         current = self.parent
@@ -46,6 +133,74 @@ class TreeNode:
 class DirtyProcessor:
     def sync_in_context(self, rc: "RustRenderContext"):
         pass
+
+
+# The helpers below take a range in a buffer of the render context for a node, and
+# record how to give it back when the node is removed (see ``TreeNode.remove_from``).
+
+
+def take_2d_vertices(
+    node: TreeNode, rc: "RustRenderContext", points: List[Point3D]
+) -> int:
+    """Add the points as contiguous 2D vertices; returns the index of the first one."""
+    count = len(points)
+    start = rc.vertex_buffer.add_2d_vertices([(p.x, p.y, p.z) for p in points])
+    node._releases.append(lambda: rc.vertex_buffer.free_2d_vertices(start, count))
+    return start
+
+
+def take_3d_vertices(
+    node: TreeNode, rc: "RustRenderContext", points: List[Point3D]
+) -> int:
+    """Add the points as contiguous 3D vertices; returns the index of the first one."""
+    count = len(points)
+    start = rc.vertex_buffer.add_3d_vertices([(p.x, p.y, p.z) for p in points])
+    node._releases.append(lambda: rc.vertex_buffer.free_3d_vertices(start, count))
+    return start
+
+
+def take_uvs(node: TreeNode, rc: "RustRenderContext", uvs: list) -> int:
+    """Add contiguous UV triplets ``((u, v), (u, v), (u, v))``; returns the first index."""
+    count = len(uvs)
+    start = rc.vertex_buffer.add_uvs(uvs)
+    node._releases.append(lambda: rc.vertex_buffer.free_uvs(start, count))
+    return start
+
+
+def take_triangles(
+    node: TreeNode, rc: "RustRenderContext", triangles: list, uvs: list, normals: list
+) -> Tuple[int, int]:
+    """Add contiguous triangles with their UVs and normals: ``(uv_start, triangle_start)``."""
+    count = len(triangles)
+    uv_start, triangle_start = rc.vertex_buffer.add_triangles(triangles, uvs, normals)
+    node._releases.append(
+        lambda: rc.vertex_buffer.free_triangles(uv_start, triangle_start, count)
+    )
+    return uv_start, triangle_start
+
+
+def absolute_triangles(start: int, vertex_count: int, triangles: list) -> list:
+    """
+    Triangles as indices in the vertex buffer, from indices in the vertex list of a node.
+
+    A negative index counts from the end of the list, as in Python (some model files
+    use that).
+    """
+    return [
+        tuple(start + (i if i >= 0 else vertex_count + i) for i in triangle)
+        for triangle in triangles
+    ]
+
+
+def own_geometry(node: TreeNode, rc: "RustRenderContext") -> None:
+    """Record that ``node.geom_id`` must be removed from the geometry buffer with the node."""
+    geom_id = node.geom_id
+
+    def release():
+        rc.geometry_buffer.remove_geometry(geom_id)
+        node.geom_id = None
+
+    node._releases.append(release)
 
 
 class Transform2DMixin:
@@ -128,8 +283,6 @@ class TT2DNode(TreeNode, DirtyProcessor, Transform2DMixin):
         self.global_transform_dirty: bool = True
         self.global_transform_matrix: glm.mat4 = self.local_transform
 
-        # will be set when inserted in the render context
-        self.node_id: int | None = None
         # will be set when added to a parent node
         # declared here for type checking purposes
         self.elements: List[TT2DNode] = []
@@ -142,9 +295,10 @@ class TT2DNode(TreeNode, DirtyProcessor, Transform2DMixin):
         Args:
             child: The child element to be added.
         """
+        # set before the child is inserted, as inserting reads it
+        child.global_transform_dirty = True
         # call the super add_child to set the parent
         super().add_child(child)
-        child.global_transform_dirty = True
 
     def global_transform(self) -> glm.mat4:
         return self.global_transform_matrix
@@ -184,10 +338,10 @@ class TT2DNode(TreeNode, DirtyProcessor, Transform2DMixin):
         self,
         rc: "RustRenderContext",
     ):
+        if self.node_id is not None:
+            raise ValueError("Already inserted in context")
+        self.node_id = add_node_transform(rc, self.global_transform_matrix)
         self.rc = rc
-        self.node_id = rc.transform_buffer.add_node_transform(
-            self.global_transform_matrix
-        )
         self.global_transform_dirty = True
 
         for e in self.elements:
@@ -202,6 +356,11 @@ class WithMaterialID(DirtyProcessor):
         self.transparent: bool = False
         # will be set when inserted in the render context
         self.geom_id = None
+
+    def remove_from(self, rc: "RustRenderContext"):
+        super().remove_from(rc)
+        # so that the material is sent again if the node is inserted again
+        self.dirty_material = True
 
     def sync_in_context(self, rc: "RustRenderContext"):
         assert isinstance(self.geom_id, int)
@@ -236,20 +395,20 @@ class TT2DPoints(WithMaterialID, TT2DNode):
         super().insert_in(rc)
         assert self.node_id is not None
 
-        self.vert_idx = [
-            rc.vertex_buffer.add_2d_vertex(p3d.x, p3d.y, p3d.z)
-            for p3d in self.point_list
-        ]
+        check_geometry_room(rc)
+        start = take_2d_vertices(self, rc, self.point_list)
         self.allocated_verts = len(self.point_list)
+        self.vert_idx = list(range(start, start + self.allocated_verts))
 
         self.geom_id = rc.geometry_buffer.add_points_2d(
-            self.vert_idx[0],
+            start,
             self.allocated_verts,
             0,
             self.node_id,
             self.material_id,
             self.transparent,
         )
+        own_geometry(self, rc)
 
 
 class TT2DLines(TT2DNode):
@@ -281,26 +440,29 @@ class TT2DLines(TT2DNode):
     def insert_in(self, rc: "RustRenderContext"):
         super().insert_in(rc)
         assert self.node_id is not None
+        check_geometry_room(rc)
         # insert all points as vertices
-        self.vertex_indices = [
-            rc.vertex_buffer.add_2d_vertex(p3d.x, p3d.y, p3d.z)
-            for p3d in self.point_list
-        ]
-        self.segment_idx = [
-            rc.vertex_buffer.add_uv(
-                glm.vec2(uva.x, uva.y), glm.vec2(uvb.x, uvb.y), glm.vec2(0.0, 0.0)
-            )
-            for (uva, uvb) in self.segment_uv
-        ]
+        start = take_2d_vertices(self, rc, self.point_list)
+        self.vertex_indices = list(range(start, start + len(self.point_list)))
+        uv_start = take_uvs(
+            self,
+            rc,
+            [
+                ((uva.x, uva.y), (uvb.x, uvb.y), (0.0, 0.0))
+                for uva, uvb in self.segment_uv
+            ],
+        )
+        self.segment_idx = list(range(uv_start, uv_start + len(self.segment_uv)))
 
         self.geom_id = rc.geometry_buffer.add_line2d(
-            self.vertex_indices[0],
+            start,
             len(self.point_list),
-            self.segment_idx[0],
+            uv_start,
             self.node_id,
             self.material_id,
             self.transparent,
         )
+        own_geometry(self, rc)
 
 
 class TT2DPolygon(WithMaterialID, TT2DNode):
@@ -329,40 +491,27 @@ class TT2DPolygon(WithMaterialID, TT2DNode):
         super().insert_in(rc)
         assert self.node_id is not None
 
+        check_geometry_room(rc)
         # add all points as vertices
-        self.vertex_indices = [
-            rc.vertex_buffer.add_2d_vertex(p3d.x, p3d.y, p3d.z)
-            for p3d in self.vertex_list
-        ]
+        start = take_2d_vertices(self, rc, self.vertex_list)
+        self.vertex_indices = list(range(start, start + len(self.vertex_list)))
 
         # insert all triangles
         triangle_count = len(self.triangles)
         assert triangle_count == len(self.uvmap)
-        start_uv = None
-        triangle_start = None
-        for triangle_idx, ((uva, uvb, uvc), (idx_a, idx_b, idx_c)) in enumerate(
-            zip(self.uvmap, self.triangles)
-        ):
-            normal = glm.vec3(0, 0, 1)
-            uv_idx, triangle_idx = rc.vertex_buffer.add_3d_triangle(
-                self.vertex_indices[idx_a],
-                self.vertex_indices[idx_b],
-                self.vertex_indices[idx_c],
-                p2d_tovec2(uva),
-                p2d_tovec2(uvb),
-                p2d_tovec2(uvc),
-                normal=normal,
-            )
-            if start_uv is None:
-                start_uv = uv_idx
-            if triangle_start is None:
-                triangle_start = triangle_idx
-
-        assert start_uv is not None
-        assert triangle_start is not None
+        start_uv, triangle_start = take_triangles(
+            self,
+            rc,
+            absolute_triangles(start, len(self.vertex_list), self.triangles),
+            [
+                ((uva.x, uva.y), (uvb.x, uvb.y), (uvc.x, uvc.y))
+                for uva, uvb, uvc in self.uvmap
+            ],
+            [(0.0, 0.0, 1.0)] * triangle_count,
+        )
 
         self.geom_id = rc.geometry_buffer.add_polygon2d(
-            self.vertex_indices[0],
+            start,
             len(self.vertex_indices),
             start_uv,
             triangle_start,
@@ -371,6 +520,7 @@ class TT2DPolygon(WithMaterialID, TT2DNode):
             self.material_id,
             self.transparent,
         )
+        own_geometry(self, rc)
 
 
 class TT2DUnitSquare(TT2DPolygon):
@@ -423,20 +573,20 @@ class TT2DRect(TT2DNode):
     def insert_in(self, rc: "RustRenderContext"):
         super().insert_in(rc)
         assert self.node_id is not None
+        check_geometry_room(rc)
         # add rectangle vertices
-        self.vertex_indices = []
-        for x, y in [(0, 0), (self.width, self.height)]:
-            vertex_idx = rc.vertex_buffer.add_2d_vertex(x, y, 0.0)
-            self.vertex_indices.append(vertex_idx)
-
-        uv_start_index = rc.vertex_buffer.add_uv(
-            glm.vec2(0, 0), glm.vec2(1, 1), glm.vec2(0.0, 0.0)
+        start = take_2d_vertices(
+            self, rc, [Point3D(0.0, 0.0, 0.0), Point3D(self.width, self.height, 0.0)]
         )
+        self.vertex_indices = [start, start + 1]
+
+        uv_start_index = take_uvs(self, rc, [((0.0, 0.0), (1.0, 1.0), (0.0, 0.0))])
 
         self.geom_id = rc.geometry_buffer.add_rect2d(
-            self.vertex_indices[0],
+            start,
             uv_start_index,
             self.node_id,
             self.material_id,
             self.transparent,
         )
+        own_geometry(self, rc)

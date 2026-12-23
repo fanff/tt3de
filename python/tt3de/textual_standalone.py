@@ -43,6 +43,8 @@ class TT3DViewStandAlone(Container):
         target_fps: int = 24,
         # parameters for the render context
         vertex_buffer_size=4096,
+        uv_buffer_size=1024,
+        vertex_2d_buffer_size=1024,
         geometry_buffer_size=256,
         primitive_buffer_size=4096,
         transform_buffer_size=64,
@@ -76,6 +78,8 @@ class TT3DViewStandAlone(Container):
             90,
             90,
             vertex_buffer_size=vertex_buffer_size,
+            uv_buffer_size=uv_buffer_size,
+            vertex_2d_buffer_size=vertex_2d_buffer_size,
             geometry_buffer_size=geometry_buffer_size,
             primitive_buffer_size=primitive_buffer_size,
             transform_buffer_size=transform_buffer_size,
