@@ -20,7 +20,7 @@ Built-in variables
 |--------------------|-------|----------------------------------------|-------------|--------------|
 | tt_FragCoord       | vec2  | x:[0..res.x-1], y:[0..res.y-1]         | Window-space cell coordinate of the current shaded cell. Equivalent to gl_FragCoord.xy (cell-level, integer-like). | Shipped |
 | tt_FragPos         | vec2  | [-1..1]                                | Normalized device-space position of the cell center. Equivalent to gl_Position → NDC mapping for fragments. Distinct from ``tt_ViewPos`` (view-space ``vec3`` surface point). | Shipped |
-| tt_Normal          | vec3  | view space (engine-defined length)     | Interpolated geometric normal after the normal matrix / vertex stage. For typical ``TriangleBuffer`` 3D submission each corner carries the same triangle normal, so interpolation matches **flat** shading until per-vertex normals vary in mesh data. Shaders should call ``normalize(tt_Normal)`` when a unit vector is required. Filled from ``PixInfo::normal`` / ``set_depth_content``; compiler seeds ``(0, 0, 1)`` like ``PixInfo`` default. Register: ``v3[2]`` (``v3[0..1]`` UV bridge, ``tt_ViewPos`` at ``v3[3]``). | Shipped |
+| tt_Normal          | vec3  | view space (engine-defined length)     | Interpolated geometric normal after the normal matrix / vertex stage. For typical ``TriangleBuffer`` 3D submission each corner carries the same triangle normal, so interpolation matches **flat** shading until per-vertex normals vary in mesh data. **Points away from the camera on visible faces**, so lighting needs ``n: vec3 = -normalize(tt_Normal)``; see *Lighting* below. Shaders should call ``normalize(tt_Normal)`` when a unit vector is required. Filled from ``PixInfo::normal`` / ``set_depth_content``; compiler seeds ``(0, 0, 1)`` like ``PixInfo`` default. Register: ``v3[2]`` (``v3[0..1]`` UV bridge, ``tt_ViewPos`` at ``v3[3]``). | Shipped |
 | tt_ViewPos         | vec3  | view space (eye at origin)             | Interpolated fragment position after the model-view transform, perspective-correct like texture coordinates. Filled from raster for 3D triangles; ``(0, 0, 0)`` when the engine does not supply view-space varyings (2D / rect / line paths). Use with ``tt_FragDepth`` / clip uniforms for fog; depth remains authoritative for the depth test. Optional host override: ``DrawingBufferPy.set_depth_content(..., view_pos=...)``. Register bank: ``v3[3]`` (``v3[0..1]`` UV bridge, ``tt_Normal`` at ``v3[2]``). | Shipped |
 | tt_Resolution      | vec2  | (width_cells, height_cells)            | Size of the render target in cells. Pass ``'tt_Resolution': glm.vec2`` in ``globals_dict`` when referenced. Compiler seeds ``(1, 1)`` until the host writes via ``register_seed`` / ``ShaderPy.resolution_v2_reg`` or ``MaterialBufferPy.set_shader_resolution``. Non-positive dimensions are clamped to 1 in the Rust setter. On resize, ``tt_FragCoord`` and ``tt_Resolution`` may briefly disagree unless the host refreshes both together. | Shipped |
 | tt_PrimitiveID     | int   | [0..N-1]                               | Index of the primitive that generated this cell (depth winner). Mirrors gl_PrimitiveID. | Shipped |
@@ -66,6 +66,18 @@ transforms directions (`w=0`) and positions (`w=1`) by `view_matrix_3d` each fra
 Shaders read **view-space** values, matching `tt_Normal` and `tt_ViewPos` (OpenGL
 `glLightfv` convention). `tt_lightDirection` points **toward** the light.
 
+On visible faces `tt_Normal` points **away from the camera** (into a closed mesh),
+the opposite of the usual GLSL convention. Negate it before any lighting term, or
+the unlit side will be the bright one:
+
+```python
+n: vec3 = -normalize(tt_Normal)
+diffuse: float = max(dot(n, tt_lightDirection(0)), 0.0)
+```
+
+The reason is the culling rule, described under *Culling, winding, and normals* in
+the [High-Level API](high_level_api.rst).
+
 These are global built-ins, not `globals_dict` uniforms. An empty or unbound buffer
 returns zero / type `0` (empty).
 
@@ -92,7 +104,7 @@ The table below is the intended GLSL-style surface for math and utilities. **Tex
 | Shipped | tt_texture | `tt_texture(tex_index: int, coord: vec2) -> vec4` | 2D texture sample (filtered) | OpenGL **`texture(sampler2D, vec2)`**; pair `coord` with **`tt_TexCoord0`** / **`tt_TexCoord1`** like a varying |
 | Shipped | tt_lightCount / tt_lightType / tt_lightColor / tt_lightDirection / tt_lightPosition / tt_lightAttenuation | see **Lighting** above | Scene lights from `LightBuffer` | View-space after host `update_view_space`; not `globals_dict` keys |
 | Planned | tt_texelFetch | `tt_texelFetch(tex_index: int, texel: vec2) -> vec4` | Integer texel read (base mip) | Same role as **`texelFetch(..., ivec2 P, 0)`**; no lod parameter in TTSL; not implemented end-to-end in the compiler yet |
-| Shipped | mix | mix(a, b, t) -> T | Linear interpolation (lerp) | `t` usually [0..1]; TTSL: **`glm.mix`** (vec2/vec3/vec4 × vec2/vec3/vec4 × f32 → vecN). Bare **`mix`** not wired yet. |
+| Planned | mix | mix(a, b, t) -> T | Linear interpolation (lerp) | Neither **`mix`** nor **`glm.mix`** compiles yet (`Cannot determine type of node`). Write **`a + (b - a) * t`** instead; it works on float/vec2/vec3/vec4 with a float `t`. |
 | Shipped | clamp | clamp(x, lo, hi) -> T | Clamp into a range | Bare **`clamp`** and **`glm.clamp`**; works on float/vec2/vec3/vec4 |
 | Shipped | min / max | min(a,b)->T, max(a,b)->T | Bounds / compare | **`max`** shipped (bare and **`glm.max`**); works on float/vec2/vec3/vec4. `min` deferred (not needed for lighting) |
 | Planned | smoothstep | smoothstep(e0, e1, x) -> T | Smooth threshold | Hermite curve; output in [0..1] when e0<e1 |
@@ -103,7 +115,9 @@ The table below is the intended GLSL-style surface for math and utilities. **Tex
 | Planned | pow | pow(x, y) -> T | Curves / gamma-like shaping | Be careful with negative bases |
 | Planned | sqrt / inversesqrt | sqrt(x)->T, inversesqrt(x)->T | Lengths, normalization helpers | `x` should be >= 0 for real sqrt |
 | Planned | exp / log | exp(x)->T, log(x)->T | Exponential / logarithmic shaping | Useful for tone mapping-ish curves |
-| Shipped | sin / cos / tan | sin(x)->T, cos(x)->T, tan(x)->T | Oscillation / waves | TTSL: **`sin`** only (bare **`sin`** and **`glm.sin`**); input in radians. **`cos`** / **`tan`** are parsed on some paths but do not codegen yet |
+| Shipped | sin | sin(x)->T | Oscillation / waves | Bare **`sin`** and **`glm.sin`**; works on float/vec2/vec3/vec4; input in radians |
+| Planned | cos | cos(x)->T | Oscillation / waves | Fails to compile (`Unsupported unary operation: cos`). Use **`sin(x + 1.570796)`** on a float |
+| Planned | tan | tan(x)->T | Slopes / projections | Not recognized by the compiler |
 | Planned | asin / acos / atan | asin(x)->T, acos(x)->T, atan(y,x)->T | Angles from values | `asin/acos` domain [-1..1] |
 | Planned | radians / degrees | radians(deg)->T, degrees(rad)->T | Unit conversion | Convenience |
 | Shipped | dot | dot(a,b)->float | Lighting, projections | Bare **`dot`** and **`glm.dot`**; works on vec2/vec3/vec4 |
