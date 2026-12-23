@@ -517,7 +517,9 @@ class TideTank(TT3DViewStandAlone):
 
 class TideTankApp(App):
     TITLE = "tt3de tide tank"
-    SUB_TITLE = "click: stone · drag: stir · w: wind · t: tide · b: blocks · space: stop"
+    SUB_TITLE = (
+        "click: stone · drag: stir · w: wind · t: tide · b: blocks · space: stop"
+    )
 
     def compose(self) -> ComposeResult:
         yield Header()
