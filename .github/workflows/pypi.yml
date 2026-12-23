@@ -6,18 +6,21 @@
 
 name: PyPI
 
+# Off: the Gitea server has no runner yet, so automatic runs would stay queued.
+# To turn it back on, uncomment the triggers below.
 on:
-  push:
-    tags:
-      - "v*"
-  # Build (never publish) the wheels when packaging inputs change, so breakage
-  # shows up in review instead of on release day.
-  pull_request:
-    paths:
-      - ".github/workflows/pypi.yml"
-      - "pyproject.toml"
-      - "Cargo.lock"
-      - "**/Cargo.toml"
+  workflow_dispatch:
+  # push:
+  #   tags:
+  #     - "v*"
+  # # Build (never publish) the wheels when packaging inputs change, so breakage
+  # # shows up in review instead of on release day.
+  # pull_request:
+  #   paths:
+  #     - ".github/workflows/pypi.yml"
+  #     - "pyproject.toml"
+  #     - "Cargo.lock"
+  #     - "**/Cargo.toml"
 
 permissions:
   contents: read

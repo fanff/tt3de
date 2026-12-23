@@ -65,7 +65,7 @@ It reports per-frame timing statistics and a per-phase breakdown (scene code, re
 
  Optional: `uv run --no-sync python scripts/dev_regen_doc_screenshot.py` runs the same capture with `COLORTERM` set for truecolor-friendly exports.
 
- GitHub Actions documentation workflow regenerates these after `maturin develop --uv`, before **`sphinx-build`**. Commit updated screenshots when you touch the dual-panel app so local **`sphinx-build`** stays accurate offline too.
+ The documentation workflow (`docbuild.yml`, currently [off](#repository-and-ci)) regenerates these after `maturin develop --uv`, before **`sphinx-build`**. Commit updated screenshots when you touch the dual-panel app so local **`sphinx-build`** stays accurate offline too.
 
 ## Dependencies
 
@@ -82,6 +82,18 @@ It reports per-frame timing statistics and a per-phase breakdown (scene code, re
 - Run `cargo check --workspace --all-targets` after Rust edits to verify zero warnings.
 - Run `cargo test -p tt3de-core` for Python-independent engine behavior.
 - Run `uv run pytest` after changes that touch Python bindings.
+
+## Repository and CI
+
+- The repository lives on **Gitea**: <https://gitea.home.glhfgg.info/botbot/tt3de> (`origin`, `git@gitea.home.glhfgg.info:botbot/tt3de.git`). It is not on GitHub, so `gh` does not work here: use the `tea` CLI.
+
+```bash
+tea pr create --repo botbot/tt3de --base master --head <branch> --title "feat: <what changed>" --description "<why>"
+tea pr merge --repo botbot/tt3de --style merge <number>
+```
+
+- **CI is off**: Gitea has no runner yet. The workflows are kept in `.github/workflows/` (Gitea reads that folder) with their automatic triggers commented out; uncomment them once a runner exists. This includes the release workflows, so pushing a `v*` tag publishes nothing.
+- Until then, nothing checks a branch for you: run `cargo check --workspace --all-targets`, `cargo test -p tt3de-core` and `uv run pytest` locally before merging.
 
 ## Git workflow
 
