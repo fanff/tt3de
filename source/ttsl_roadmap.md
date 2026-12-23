@@ -10,8 +10,9 @@ GLSL as the reference. For what works today, and for replacements, see
 |---|---|
 | `while` loops | Parsed, but the compiler crashes |
 | `for` loops | Not supported |
-| Local `int` and `bool` variables, `int` arithmetic and comparisons | Not supported |
-| `==`, `!=`, `not` | Not supported |
+| Local `bool` variables | Not supported |
+| `int` division and `%` | Not supported |
+| `==`, `!=` on floats, `not` | Not supported |
 | Component-wise `vec * vec` and `vec / vec` | Not supported |
 | Writing to a component (`v.x = 1.0`) | Accepted, but has no effect |
 | Swizzles (`v.xy`), `vec4(rgb, 1.0)` | Not supported |
@@ -20,9 +21,7 @@ GLSL as the reference. For what works today, and for replacements, see
 
 | Function | Signature | Purpose | Notes |
 |---|---|---|---|
-| `mix` | mix(a, b, t) -> T | Linear interpolation (lerp) | `t` usually [0..1]. `glm.mix` can be lowered but does not type-check yet |
-| `min` | min(a, b) -> T | Bounds / compare | |
-| `cos` / `tan` | cos(x) -> T, tan(x) -> T | Oscillation / waves | |
+| `tan` | tan(x) -> T | Oscillation / waves | |
 | `sign` | sign(x) -> T | Sign | GLSL defines `sign(0)=0` |
 | tt_texelFetch | `tt_texelFetch(tex_index: int, texel: vec2) -> vec4` | Integer texel read (base mip) | Same role as **`texelFetch(..., ivec2 P, 0)`**; no lod parameter in TTSL; not implemented end-to-end in the compiler yet |
 | smoothstep | smoothstep(e0, e1, x) -> T | Smooth threshold | Hermite curve; output in [0..1] when e0<e1 |

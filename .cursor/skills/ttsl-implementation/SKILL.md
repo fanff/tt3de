@@ -91,30 +91,31 @@ Use this when writing shaders today. If something fails with `CompileError` or `
 
 **Statements:** annotated assignment (`x: float = ...`), plain assignment, `if` / `elif` / `else`, `return` (triple only). Loops do not compile: unroll them from Python.
 
-**Operators:** `+ - * /` on scalars and vectors; comparisons `> >= < <=`; boolean `and` / `or` (operands must be `bool`—use comparisons, not `if x:` on floats).
+**Operators:** `+ - * /` on scalars and vectors; comparisons `> >= < <=` on two floats or two ints, `== !=` on ints only; `+ - *` on ints (no int `/`, no int/float mix); boolean `and` / `or` (operands must be `bool`—use comparisons, not `if x:` on floats).
 
 **Calls — prefer these (bare and/or `glm.*` where noted):**
 
 | Category | Names |
 |----------|--------|
-| Unary math | `sin`, `abs`, `floor`, `ceil`, `fract`, `normalize` |
-| Binary / n-ary | `mod`, `dot`, `length`, `max`, `clamp` (3 args) |
+| Unary math | `sin`, `cos`, `abs`, `floor`, `ceil`, `fract`, `normalize` |
+| Binary / n-ary | `mod`, `dot`, `length`, `min`, `max`, `clamp` (3 args), `mix` (3 args, float `t`) |
+| Conversion | `int(x)` (toward zero), `float(i)` |
 | Texture | `tt_texture` |
 | Lights | `tt_lightCount`, `tt_lightType`, `tt_lightColor`, `tt_lightDirection`, `tt_lightPosition`, `tt_lightAttenuation` |
 | Constructors | `vec2`, `vec3`, `vec4`, `glm.vec2`, `glm.vec3`, `glm.vec4` |
 | Swizzles | `.x`, `.y`, `.z`, `.w` on vectors |
 
-**Not supported (do not use in shaders):** `for`, `while`, `try`, classes, nested `def`, arbitrary Python calls, `min` (not shipped), `sign`, `pow`, `mix`, `smoothstep`, anything in `source/ttsl_roadmap.md`.
+**Not supported (do not use in shaders):** `for`, `while`, `try`, classes, nested `def`, arbitrary Python calls, `sign`, `pow`, `tan`, `sqrt`, `smoothstep`, anything in `source/ttsl_roadmap.md`.
 
 ### Pitfalls (common author mistakes)
 
 | Looks valid | Actually |
 |-------------|----------|
-| `cos` / `tan` | Parsed on some paths; `opcode_for_uniop` only maps `sin`/`abs`/… — Cranelift can lower SSA `cos` if emitted |
-| `min` | **Not shipped** — use `max` on negated values or compare via `if` |
-| `mix(a, b, t)` / `glm.mix(a, b, t)` | **Neither compiles** — use `a + (b - a) * t` |
+| `tan` | **Not shipped** |
+| `x * 2`, `x + i` | int and float do not mix — write `2.0`, `float(i)` |
+| `i / 2`, `i % 2`, `min(i, 3)` | Not on `int` — go through `float(i)` or an `if` |
 | `while` | Crashes the compiler (`'Temp' object has no attribute 'index'`) |
-| Local `int` / `bool`, `int` comparisons | Fail in the compiler or in the JIT — use `float`, and `int(x)` (float → int, toward zero) where an `int` is needed |
+| Local `bool` | Fails in the compiler — put the test in the `if` (local `int` works) |
 | `v.x = 1.0` | Compiles but does nothing — rebuild the vector |
 | `tt_texelFetch` | **Not end-to-end** |
 | Name in `ttsl_roadmap.md` | Does not work yet |

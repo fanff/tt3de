@@ -63,9 +63,10 @@ class TextureBufferPy:
         self,
         image_width: int,
         image_height: int,
-        chained_data: List[int],
-        repeat_width: bool,
-        repeat_height: bool,
+        chained_data: list[tuple[int, ...]] | bytes | bytearray,
+        repeat_width: bool = True,
+        repeat_height: bool = True,
+        filter_mode: str = "bilinear",
     ) -> int:
         """
         Adds a texture to the buffer.
@@ -73,12 +74,86 @@ class TextureBufferPy:
         Args:
             image_width (int): The width of the image.
             image_height (int): The height of the image.
-            chained_data (List[int]): The image data.
+            chained_data: The pixels, row by row: a list of ``(r, g, b)`` or
+                ``(r, g, b, a)`` tuples, or bytes with 4 bytes (RGBA) per pixel.
+            repeat_width (bool): Whether to repeat the texture horizontally.
+            repeat_height (bool): Whether to repeat the texture vertically.
+            filter_mode (str): ``"nearest"`` or ``"bilinear"``.
+
+        Returns:
+            int: The index of the texture.
+
+        Raises:
+            ValueError: The number of pixels is not ``image_width * image_height``.
+        """
+        ...
+
+    def add_text_texture(
+        self,
+        lines: list[str],
+        color: tuple[int, int, int] = (255, 255, 255),
+        colors: list[tuple[int, int, int]] | None = None,
+        repeat_width: bool = False,
+        repeat_height: bool = False,
+    ) -> int:
+        """
+        Adds a texture holding text, one texel per character: alpha is the index of the
+        glyph, rgb is the color. It uses the nearest filter.
+
+        Args:
+            lines: The text. The first line is the first row of the texture (``v`` = 0).
+                Short lines are padded with spaces to the longest one.
+            color: The color of the text.
+            colors: One color per line, used in place of ``color``.
             repeat_width (bool): Whether to repeat the texture horizontally.
             repeat_height (bool): Whether to repeat the texture vertically.
 
         Returns:
             int: The index of the texture.
+
+        Raises:
+            ValueError: The glyph table does not have one of the characters, there is no
+                text, or ``colors`` does not have one color per line.
+        """
+        ...
+
+    def update_texture(
+        self, idx: int, pixels: list[tuple[int, ...]] | bytes | bytearray
+    ) -> None:
+        """
+        Replaces the pixels of a texture. Its size, repeat and filter mode are kept.
+
+        Args:
+            idx (int): The index of the texture.
+            pixels: The pixels, in the format of ``add_texture``.
+
+        Raises:
+            ValueError: There is no texture at this index, it is an atlas or a noise
+                texture, or the number of pixels is not the one of the texture.
+        """
+        ...
+
+    def update_text_texture(
+        self,
+        idx: int,
+        lines: list[str],
+        color: tuple[int, int, int] = (255, 255, 255),
+        colors: list[tuple[int, int, int]] | None = None,
+    ) -> None:
+        """
+        Replaces the text of a texture. Its size is kept; what the text does not fill
+        becomes spaces.
+
+        Args:
+            idx (int): The index of the texture.
+            lines: The text, not larger than the texture.
+            color: The color of the text.
+            colors: One color per line, used in place of ``color``.
+
+        Raises:
+            ValueError: The text is larger than the texture, the glyph table does not have
+                one of the characters, or the texture is not a plain texture with the
+                nearest filter.
         """
         ...
 
@@ -824,6 +899,35 @@ class DrawingBufferPy:
             front_facing (bool): Per-cell face orientation flag (default ``True``).
             line_coord (float): TTSL ``tt_LineCoord`` payload for this sample (default ``0.0``).
             point_coord (glm.vec2 | None): TTSL ``tt_PointCoord`` payload (default ``(0, 0)``).
+        """
+        ...
+
+    def draw_text(
+        self,
+        row: int,
+        col: int,
+        text: str,
+        front: tuple[int, int, int] | tuple[int, int, int, int] = (255, 255, 255),
+        back: tuple[int, int, int] | tuple[int, int, int, int] | None = None,
+        skip_spaces: bool = False,
+    ) -> int:
+        """
+        Writes text on the canvas, over the picture. Call it after the render.
+
+        Args:
+            row (int): The row of the first character; 0 is the top row.
+            col (int): The column of the first character; 0 is the left column.
+            text (str): The text. ``"\\n"`` goes to the next row, back at ``col``.
+            front: The text color, from 0 to 255 per channel.
+            back: The back color; ``None`` keeps the one of each cell.
+            skip_spaces (bool): If true, a space leaves its cell untouched.
+
+        Returns:
+            int: The number of cells written. Cells outside of the canvas are skipped.
+
+        Raises:
+            ValueError: The glyph table does not have one of the characters (nothing is
+                written), or a color does not have 3 or 4 values.
         """
         ...
 

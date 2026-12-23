@@ -947,6 +947,30 @@ Animating 3D nodes
             self.cube.apply_transform(glm.rotate(delta_time, glm.vec3(0, 1, 0)))
 
 
+Text over the picture
+---------------------
+
+``self.rc.draw_text`` writes text on the canvas, one character per cell. Call it
+in ``post_render_step``: the next frame clears the canvas, so write the text
+again every frame.
+
+.. code-block:: python
+
+    def post_render_step(self) -> None:
+        last_row = self.rc.height - 1
+        self.rc.draw_text(last_row, 1, "space: next palette")
+        self.rc.draw_text(0, 1, " PAUSED ", front=(0, 0, 0), back=(255, 200, 0))
+
+- Row 0 is the top row, column 0 is the left column.
+- Without ``back``, each cell keeps its back color.
+- ``"\n"`` goes to the next row, back at the starting column.
+- Text outside of the view is cut. The call returns the number of cells written.
+- ``skip_spaces=True`` leaves the picture visible behind the spaces. Use it for
+  ASCII art.
+- A character that is not in the glyph table raises ``ValueError``, and nothing
+  is written.
+
+
 Camera, debug view, and events
 ------------------------------
 

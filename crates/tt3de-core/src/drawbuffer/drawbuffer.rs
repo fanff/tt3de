@@ -13,6 +13,7 @@ use nalgebra_glm::Vec4;
 
 use super::super::texturebuffer::texture_buffer::TextureBuffer;
 use super::blend::{blend_front, BlendMode, GlyphPolicy};
+use super::glyphset::{find_glyph_index, SPACE};
 use crate::material::MaterialBuffer;
 use crate::material::{
     apply_material, bump_material_apply_generation_for_pass, set_material_pass_resolution,
@@ -632,6 +633,58 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         stuff.glyph = glyph;
     }
 
+    /// Writes `text` on the canvas, left to right from the cell (`row`, `col`); row 0 is
+    /// the top row. `'\n'` goes to the next row, back at column `col`.
+    ///
+    /// Cells outside of the canvas are skipped. `back: None` keeps the back color of each
+    /// cell. With `skip_spaces`, a space leaves its cell untouched.
+    ///
+    /// Returns the number of cells written, or the first character that is not in the
+    /// glyph table; in that case nothing is written.
+    pub fn draw_text(
+        &mut self,
+        row: i64,
+        col: i64,
+        text: &str,
+        front: Color,
+        back: Option<Color>,
+        skip_spaces: bool,
+    ) -> Result<usize, char> {
+        // every character is looked up before the first write; `None` is a line break
+        let glyphs = text
+            .chars()
+            .map(|ch| match ch {
+                '\n' => Ok(None),
+                _ => find_glyph_index(ch).map(Some).ok_or(ch),
+            })
+            .collect::<Result<Vec<Option<u8>>, char>>()?;
+
+        let rows = 0..self.row_count as i64;
+        let cols = 0..self.col_count as i64;
+        let (mut r, mut c) = (row, col);
+        let mut written = 0;
+        for glyph in glyphs {
+            let Some(glyph) = glyph else {
+                r = r.saturating_add(1);
+                c = col;
+                continue;
+            };
+            let skipped = skip_spaces && glyph == SPACE;
+            if !skipped && rows.contains(&r) && cols.contains(&c) {
+                let idx = r as usize * self.col_count + c as usize;
+                let cell = &mut self.canvas[idx];
+                cell.front_color = front;
+                if let Some(back) = back {
+                    cell.back_color = back;
+                }
+                cell.glyph = glyph;
+                written += 1;
+            }
+            c = c.saturating_add(1);
+        }
+        Ok(written)
+    }
+
     /// The set_depth_content function is responsible for setting a new depth value into a
     /// layered depth buffer while ensuring that the existing values are correctly shifted to
     /// maintain the order.
@@ -969,5 +1022,107 @@ mod test_ndc_to_screen_edge {
         let high = buffer.ndc_to_screen_floating_with_clamp(&vec2(1.0, 1.0));
         assert_eq!(low.x.max(high.x), 9.0);
         assert_eq!(low.y.max(high.y), 7.0);
+    }
+}
+
+#[cfg(test)]
+mod test_draw_text {
+    use super::*;
+
+    const FRONT: Color = Color {
+        r: 200,
+        g: 100,
+        b: 50,
+        a: 255,
+    };
+    const BACK: Color = Color {
+        r: 1,
+        g: 2,
+        b: 3,
+        a: 255,
+    };
+    const OLD: Color = Color {
+        r: 9,
+        g: 8,
+        b: 7,
+        a: 255,
+    };
+
+    /// 3 rows of 5 cells, all `'.'` in the `OLD` color.
+    fn buffer() -> DrawBuffer<1, f32> {
+        let mut buffer = DrawBuffer::new(3, 5, 10.0, false, true);
+        let dot = find_glyph_index('.').unwrap();
+        buffer.canvas.fill(CanvasCell::new(OLD, OLD, dot));
+        buffer
+    }
+
+    fn rows(buffer: &DrawBuffer<1, f32>) -> Vec<String> {
+        buffer
+            .canvas
+            .chunks(buffer.col_count)
+            .map(|row| {
+                row.iter()
+                    .map(|cell| crate::drawbuffer::glyphset::GLYPH_STATIC_STR[cell.glyph as usize])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writes_from_the_start_cell_and_keeps_the_back_color() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(1, 2, "ab", FRONT, None, false), Ok(2));
+        assert_eq!(rows(&buffer), [".....", "..ab.", "....."]);
+        let cell = buffer.get_canvas_cell(1, 2);
+        assert_eq!(cell.front_color, FRONT);
+        assert_eq!(cell.back_color, OLD);
+        assert_eq!(buffer.get_canvas_cell(1, 1).front_color, OLD);
+    }
+
+    #[test]
+    fn sets_the_back_color_when_given() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 0, "a", FRONT, Some(BACK), false), Ok(1));
+        assert_eq!(buffer.get_canvas_cell(0, 0).back_color, BACK);
+        assert_eq!(buffer.get_canvas_cell(0, 1).back_color, OLD);
+    }
+
+    #[test]
+    fn clips_on_the_four_sides() {
+        let mut buffer = buffer();
+        // left and right: no wrap to the neighbour rows
+        assert_eq!(buffer.draw_text(1, -1, "abcdefgh", FRONT, None, false), Ok(5));
+        // top and bottom
+        assert_eq!(buffer.draw_text(-1, 0, "x\ny", FRONT, None, false), Ok(1));
+        assert_eq!(buffer.draw_text(2, 0, "z\nw", FRONT, None, false), Ok(1));
+        assert_eq!(rows(&buffer), ["y....", "bcdef", "z...."]);
+        // far away
+        for far in [i64::MIN, i64::MAX] {
+            assert_eq!(buffer.draw_text(far, far, "a\nb", FRONT, None, false), Ok(0));
+        }
+    }
+
+    #[test]
+    fn a_line_break_returns_to_the_start_column() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 1, "ab\n\nc", FRONT, None, false), Ok(3));
+        assert_eq!(rows(&buffer), [".ab..", ".....", ".c..."]);
+    }
+
+    #[test]
+    fn spaces_are_written_or_skipped() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 0, "a b", FRONT, None, false), Ok(3));
+        assert_eq!(buffer.draw_text(1, 0, "a b", FRONT, Some(BACK), true), Ok(2));
+        assert_eq!(rows(&buffer), ["a b..", "a.b..", "....."]);
+        assert_eq!(buffer.get_canvas_cell(1, 1).front_color, OLD);
+        assert_eq!(buffer.get_canvas_cell(1, 1).back_color, OLD);
+    }
+
+    #[test]
+    fn an_unknown_character_writes_nothing() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 0, "abé", FRONT, None, false), Err('é'));
+        assert_eq!(rows(&buffer), [".....", ".....", "....."]);
     }
 }

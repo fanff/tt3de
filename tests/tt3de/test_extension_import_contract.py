@@ -33,6 +33,7 @@ MATERIAL_EXPORTS = (
 
 TO_GLYPH_METHOD_EXPORTS = (
     "ToGlyphMethodPy",
+    "ToGlyphMethodPyFromAlpha",
     "ToGlyphMethodPyMap4Luminance",
     "ToGlyphMethodPyStatic",
 )

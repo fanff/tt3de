@@ -67,6 +67,7 @@ fn tt3de(m: &Bound<'_, PyModule>) -> PyResult<()> {
 fn toglyphmethod(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let submodule = PyModule::new(m.py(), "toglyphmethod")?;
     submodule.add_class::<texturebuffer::toglyph_methods_py::ToGlyphMethodPy>()?;
+    submodule.add_class::<texturebuffer::toglyph_methods_py::ToGlyphMethodPyFromAlpha>()?;
     submodule.add_class::<texturebuffer::toglyph_methods_py::ToGlyphMethodPyMap4Luminance>()?;
     submodule.add_class::<texturebuffer::toglyph_methods_py::ToGlyphMethodPyStatic>()?;
     m.add_submodule(&submodule)?;

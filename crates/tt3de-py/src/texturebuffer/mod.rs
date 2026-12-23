@@ -1,11 +1,15 @@
 use crate::utils::convert_tuple_texture_rgba;
 use pyo3::{
-    exceptions::PyValueError,
+    exceptions::{PyTypeError, PyValueError},
     pyclass, pymethods,
-    types::{PyAnyMethods, PyList},
-    Bound, Py, PyAny, PyResult, Python,
+    types::{PyAnyMethods, PyByteArray, PyByteArrayMethods, PyBytes, PyBytesMethods, PyList},
+    Bound, Py, PyAny, PyErr, PyResult, Python,
 };
-use tt3de_core::texturebuffer::{texture_buffer::TextureBuffer, FilterMode, RGBA};
+use tt3de_core::texturebuffer::{
+    text_texture::{text_size, text_texels},
+    texture_buffer::TextureBuffer,
+    FilterMode, RGBA,
+};
 pub mod toglyph_methods_py;
 
 fn parse_filter_mode(mode: &str) -> PyResult<FilterMode> {
@@ -49,6 +53,37 @@ impl<'a> Iterator for TextureIterator<'a> {
     }
 }
 
+fn texels_from_raw(raw: &[u8]) -> PyResult<Vec<RGBA>> {
+    if raw.len() % 4 != 0 {
+        return Err(PyValueError::new_err(format!(
+            "pixels given as bytes must have 4 bytes (RGBA) per pixel, got {} bytes",
+            raw.len()
+        )));
+    }
+    Ok(raw
+        .chunks_exact(4)
+        .map(|p| RGBA::new(p[0], p[1], p[2], p[3]))
+        .collect())
+}
+
+/// Pixels given as a list of ``(r, g, b)`` / ``(r, g, b, a)`` tuples, or as RGBA bytes.
+fn texels_from_py(pixels: &Bound<'_, PyAny>) -> PyResult<Vec<RGBA>> {
+    if let Ok(bytes) = pixels.cast::<PyBytes>() {
+        return texels_from_raw(bytes.as_bytes());
+    }
+    if let Ok(bytes) = pixels.cast::<PyByteArray>() {
+        return texels_from_raw(&bytes.to_vec());
+    }
+    let list = pixels.cast::<PyList>().map_err(|_| {
+        PyTypeError::new_err("pixels must be a list of tuples, bytes or a bytearray")
+    })?;
+    Ok(TextureIterator::new(pixels.py(), list).collect())
+}
+
+fn value_error(err: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(err.to_string())
+}
+
 #[pyclass]
 pub struct TextureBufferPy {
     pub data: TextureBuffer<256>,
@@ -77,26 +112,99 @@ impl TextureBufferPy {
     #[pyo3(signature = (width,height,pixels,repeat_width=true,repeat_height=true,filter_mode="bilinear"))]
     fn add_texture(
         &mut self,
-        py: Python,
         width: usize,
         height: usize,
-        pixels: Py<PyList>,
+        pixels: &Bound<'_, PyAny>,
         repeat_width: bool,
         repeat_height: bool,
         filter_mode: &str,
     ) -> PyResult<usize> {
         let fm = parse_filter_mode(filter_mode)?;
-        let pixel_iter = pixels.bind(py).cast::<PyList>().unwrap();
-        let texture_iter = TextureIterator::new(py, pixel_iter);
+        let texels = texels_from_py(pixels)?;
+        if texels.len() != width * height {
+            return Err(PyValueError::new_err(format!(
+                "a {width}x{height} texture needs {} pixels, got {}",
+                width * height,
+                texels.len()
+            )));
+        }
 
         Ok(self.data.add_texture_from_iter(
             width,
             height,
-            texture_iter,
+            texels,
             repeat_width,
             repeat_height,
             fm,
         ))
+    }
+
+    /// Add a texture holding text: one texel per character, whose alpha is the index of
+    /// the glyph and whose rgb is the color. The first line is the first row of the texture.
+    ///
+    /// Short lines are padded with spaces. ``colors`` gives one color per line and takes
+    /// the place of ``color``. The texture uses the nearest filter.
+    ///
+    /// Raises ``ValueError`` for a character the glyph table does not have, or no text.
+    #[pyo3(signature = (lines, color=(255, 255, 255), colors=None, repeat_width=false, repeat_height=false))]
+    fn add_text_texture(
+        &mut self,
+        lines: Vec<String>,
+        color: (u8, u8, u8),
+        colors: Option<Vec<(u8, u8, u8)>>,
+        repeat_width: bool,
+        repeat_height: bool,
+    ) -> PyResult<usize> {
+        let (width, height) = text_size(&lines);
+        if width == 0 {
+            return Err(PyValueError::new_err(
+                "lines must have at least one character",
+            ));
+        }
+        let texels =
+            text_texels(&lines, width, height, color, colors.as_deref()).map_err(value_error)?;
+
+        Ok(self.data.add_texture_from_iter(
+            width,
+            height,
+            texels,
+            repeat_width,
+            repeat_height,
+            FilterMode::Nearest,
+        ))
+    }
+
+    /// Replace the pixels of a texture, keeping its size, repeat and filter mode.
+    ///
+    /// ``pixels`` has the format of ``add_texture``. Raises ``ValueError`` for an index
+    /// without a texture, an atlas or noise texture, or another number of pixels.
+    fn update_texture(&mut self, idx: usize, pixels: &Bound<'_, PyAny>) -> PyResult<()> {
+        let texels = texels_from_py(pixels)?;
+        self.data.update_texture(idx, &texels).map_err(value_error)
+    }
+
+    /// Replace the text of a texture, keeping its size.
+    ///
+    /// Same arguments as ``add_text_texture``. What the text does not fill becomes spaces.
+    /// Raises ``ValueError`` when the text is larger than the texture, or when the texture
+    /// does not use the nearest filter.
+    #[pyo3(signature = (idx, lines, color=(255, 255, 255), colors=None))]
+    fn update_text_texture(
+        &mut self,
+        idx: usize,
+        lines: Vec<String>,
+        color: (u8, u8, u8),
+        colors: Option<Vec<(u8, u8, u8)>>,
+    ) -> PyResult<()> {
+        let (width, height, filter) = self.data.plain_texture_info(idx).map_err(value_error)?;
+        if filter != FilterMode::Nearest {
+            return Err(PyValueError::new_err(format!(
+                "texture {idx} must use the 'nearest' filter to hold text"
+            )));
+        }
+        let texels =
+            text_texels(&lines, width, height, color, colors.as_deref()).map_err(value_error)?;
+        self.data.update_texture(idx, &texels).map_err(value_error)
     }
 
     #[pyo3(signature = (width, height, pixels, pix_size_width, pix_size_height, filter_mode="bilinear"))]
