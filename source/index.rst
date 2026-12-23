@@ -124,4 +124,6 @@ Simple example on how to use the engine:
    ttsl_roadmap
    ttsl_compiler
    opcode_reference
+   demo_gallery
+   demo_preview
    demo_benchmark

@@ -33,6 +33,76 @@ Minimal app structure
             yield DemoView()
 
 
+Buffer sizes
+------------
+
+A view allocates its buffers once, in the constructor, and they never grow.
+The defaults suit a small scene. Pass larger values from your own ``__init__``
+when the scene needs them:
+
+.. code-block:: python
+
+    class BigSceneView(TT3DViewStandAlone):
+        def __init__(self) -> None:
+            super().__init__(
+                vertex_buffer_size=8192,
+                primitive_buffer_size=8192,
+                transform_buffer_size=512,
+                geometry_buffer_size=512,
+            )
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 8 36 32
+
+   * - Argument
+     - Default
+     - Uses one entry per
+     - When it is full
+   * - ``transform_buffer_size``
+     - 64
+     - Node, including plain ``TT3DNode`` / ``TT2DNode`` containers and the root
+     - ``PanicException: index out of bounds`` in ``append_root``
+   * - ``geometry_buffer_size``
+     - 256
+     - Mesh, point or line node, whatever its triangle count. One entry is reserved.
+     - **No error.** The extra nodes are not drawn.
+   * - ``vertex_buffer_size``
+     - 4096
+     - 3D vertex of a mesh, point or line
+     - ``PanicException: VertexBuffer capacity exceeded`` in ``append_root``
+   * - ``primitive_buffer_size``
+     - 4096
+     - Triangle, point or line that is drawn **in one frame**, after culling and clipping
+     - **No error.** The extra primitives of that frame are not drawn.
+   * - ``material_buffer_size``
+     - 256
+     - ``add_static`` / ``add_textured`` / ``add_shader`` call
+     - ``PanicException: index out of bounds`` in the ``add_*`` call
+   * - ``texture_buffer_size``
+     - 32
+     - ``add_texture`` call
+     - ``PanicException: Texture buffer is full``
+
+Three more limits are not constructor arguments of the view: 2D vertices are
+limited to 1024 (same error as 3D vertices), the light buffer has 16 slots
+(``ValueError: light index 16 is out of range for capacity 16``), and UV
+storage grows when needed.
+
+.. warning::
+
+   The geometry and primitive buffers fail **silently**. If part of a scene is
+   missing, or triangles disappear when more of the scene comes into view, raise
+   ``geometry_buffer_size`` and ``primitive_buffer_size`` first.
+
+To size the buffers, count what the scene creates. A
+``Prefab3D.latlong_uv_sphere(stacks=s, slices=n)`` has ``(s + 1) * (n + 1)``
+vertices and ``2 * s * n`` triangles; a ``Prefab3D.unitary_cube()`` has 12
+triangles. ``scripts/dev_demo_bench.py`` prints the real numbers for a demo on
+its ``scene`` line: vertices, geometries, nodes, materials, and the primitives
+drawn per frame (see :doc:`demo_benchmark`).
+
+
 Loading materials
 -----------------
 
@@ -146,6 +216,72 @@ Working references: ``demos/2d/ttsl_square.py``, ``demos/3d/ttsl_texture_cube.py
 ``demos/ttsl.py``. For sprite-sheet glyph text, prefer ``RasterFont`` (see
 `Raster sprite-sheet fonts`_ under 2D world) instead of repeating per-glyph
 texture and ``ShaderPy`` wiring.
+
+One shader, several materials
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A scene usually needs the same shader with different settings: one color per
+wall, one palette per planet. Compile **once**, then build one ``ShaderPy`` per
+variant. ``reg_settings.fork()`` gives each variant its own copy of the uniform
+values, so setting a uniform for one material does not change the others.
+
+.. code-block:: python
+
+    from pyglm import glm
+
+    SHADER_SRC = """
+    def tinted(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
+        k: float = 0.5 + 0.5 * sin(tt_TexCoord0.y * u_bands + tt_Time)
+        rgb: vec3 = u_color * k
+        c: vec4 = vec4(rgb.x, rgb.y, rgb.z, 1.0)
+        return (c, c, 0)
+    """
+
+    bytecode, reg_template = all_passes_compilation(
+        SHADER_SRC,
+        "tinted",
+        {GLOBAL_VAR_TT_TIME: float, "u_color": glm.vec3, "u_bands": float},
+    )
+
+    def make_material(color, bands: float) -> int:
+        reg = reg_template.fork()
+        reg.set_variable("u_color", glm.vec3(color))
+        reg.set_variable("u_bands", bands)
+        return self.rc.material_buffer.add_shader(
+            materials.ShaderPy(
+                bytecode,
+                time_f32_reg=reg.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
+                default_glyph=find_glyph_indices_py("█"),
+                register_seed=reg.get_register_list(),
+                ssa_json=reg.ssa_json(),
+            )
+        )
+
+    self.shader_ids = [
+        make_material((0.9, 0.3, 0.2), 12.0),
+        make_material((0.2, 0.4, 0.9), 4.0),
+    ]
+
+Three rules:
+
+- Every uniform the shader reads must be in the ``globals_dict`` given to
+  ``all_passes_compilation``, with its type (``float``, ``int``, ``glm.vec2``,
+  ``glm.vec3``, ``glm.vec4``). ``set_variable`` raises ``ValueError`` for a name
+  that is not in that dictionary.
+- User uniforms are copied when ``add_shader`` is called. To change one later,
+  build a new ``ShaderPy``.
+- Engine uniforms such as ``tt_Time`` are stored **per material**. Update every
+  material id, or the others stay frozen:
+
+.. code-block:: python
+
+    def before_render_step(self) -> None:
+        t = float(self.time_since_start())
+        for mat_id in self.shader_ids:
+            self.rc.material_buffer.set_shader_time(mat_id, t)
+
+Working references: ``demos/3d/ttsl_fog.py`` (one color per wall) and
+``demos/3d/ttsl_planet.py`` (four bodies, one shader).
 
 
 Lighting
@@ -448,8 +584,94 @@ Animating 3D nodes
 Camera, debug view, and events
 ------------------------------
 
+Every view owns a camera, ``self.camera`` (a ``GLMCamera``). It is created
+before ``initialize`` runs.
+
+The 3D camera
+^^^^^^^^^^^^^
+
+By default the camera is at ``(0, 2, -7)`` and looks along ``+Z``. On screen,
+``+X`` is to the right and ``+Y`` is up (left-handed projection).
+
+.. code-block:: python
+
+    def initialize(self) -> None:
+        self.camera.set_projectioninfo(
+            fov_radians=glm.radians(60.0), dist_min=0.1, dist_max=100.0
+        )
+        self.camera.move_at(glm.vec3(0.0, 1.5, -5.0))
+        self.camera.point_at(glm.vec3(0.0, 0.0, 0.0))
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Method
+     - Effect
+   * - ``move_at(pos)``
+     - Place the camera at a world position
+   * - ``point_at(pos)``
+     - Turn the camera toward a world position. Call it **after** ``move_at``:
+       it uses the current position.
+   * - ``move(delta)``, ``move_forward(dist)``, ``move_side(dist)``
+     - Move relative to the current position or direction
+   * - ``set_yaw_pitch(yaw, pitch)``, ``rotate_left_right(angle)``, ``rotate_up_down(angle)``
+     - Set or change the orientation, in radians
+   * - ``set_projectioninfo(fov_radians, dist_min, dist_max)``
+     - Field of view and clip distances. Every argument is optional.
+
+Projection defaults are an 80° field of view (measured across the width of the
+view), ``dist_min=1`` and ``dist_max=100``. Anything closer than ``dist_min`` or
+farther than ``dist_max`` is clipped: lower ``dist_min`` when the camera gets
+close to a mesh. Shaders that read ``tt_Near`` / ``tt_Far`` must be given the
+same two values (``material_buffer.set_shader_near`` / ``set_shader_far``).
+
+The camera does not look at a target by itself. To orbit, move it and aim it
+again every frame:
+
+.. code-block:: python
+
+    def update_step(self, delta_time: float) -> None:
+        angle = self.time_since_start() * 0.2
+        self.camera.move_at(
+            glm.vec3(math.sin(angle) * 5.0, 1.5, -math.cos(angle) * 5.0)
+        )
+        self.camera.point_at(glm.vec3(0.0, 0.0, 0.0))
+
+Lights are given in world space and follow the camera automatically (see
+`Lighting`_).
+
+The 2D camera
+^^^^^^^^^^^^^
+
+2D nodes use ``set_zoom_2D(zoom)``, ``set_position_2d(glm.vec2(...))`` and
+``set_viewport_scale_mode(mode)``. The mode decides how the 2D unit square maps
+to a view that is not square:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - ``ViewportScaleMode``
+     - Effect
+   * - ``FIT`` (default)
+     - Keep proportions; the whole unit square stays visible
+   * - ``FILL``
+     - Keep proportions; cover the whole view and crop what does not fit
+   * - ``STRETCH``
+     - Ignore proportions; the unit square is stretched to the view
+   * - ``SCREEN_FILL``
+     - No fitting: 2D units are scaled to terminal cells
+
+``ViewportScaleMode`` has **no effect on 3D** rendering; the 3D projection
+always keeps proportions.
+
+Debug view and events
+^^^^^^^^^^^^^^^^^^^^^
+
 - ``DebuggedView(...)`` wraps a view and displays useful debug state.
-- ``TT3DFpsView`` provides FPS-like navigation behavior.
+- ``TT3DFpsView`` provides FPS-like navigation behavior: click to capture the
+  mouse, move with the keyboard, ``escape`` to release.
 - You can override ``on_event`` in your view for keyboard/mouse interactions.
 
 
@@ -462,3 +684,5 @@ Recommended reading order
 4. ``demos/2d/bouncing_clock.py`` (``RasterFont`` glyph sprites)
 5. ``demos/3d/triangle_test.py`` (basic 3D primitives)
 6. ``demos/3d/some_models.py`` (assets, texture materials, interaction)
+
+The full list, with what each demo shows, is in :doc:`demo_gallery`.
