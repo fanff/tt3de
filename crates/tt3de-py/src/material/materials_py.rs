@@ -349,7 +349,6 @@ impl ShaderPy {
             .with_time_f32_reg(self.time_f32_reg)
             .with_delta_time_f32_reg(self.delta_time_f32_reg)
             .with_frame_i32_reg(self.frame_i32_reg)
-            .with_resolution_v2_reg(self.resolution_v2_reg)
             .with_near_f32_reg(self.near_f32_reg)
             .with_far_f32_reg(self.far_f32_reg)
             .with_front_facing_bool_reg(self.front_facing_bool_reg)
@@ -359,6 +358,10 @@ impl ShaderPy {
             .with_default_glyph(self.default_glyph)
             .with_blend_mode(self.blend_mode)
             .with_glyph_policy(self.glyph_policy);
+        // Without an explicit register, the one found by name (``tt_Resolution``) is kept.
+        if self.resolution_v2_reg.is_some() {
+            mat = mat.with_resolution_v2_reg(self.resolution_v2_reg);
+        }
         if let Some(regs) = seed_registers {
             mat = mat.with_seed_registers(ShaderSeedRegisters::from_registers(regs));
         }

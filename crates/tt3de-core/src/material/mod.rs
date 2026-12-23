@@ -21,6 +21,13 @@ pub fn bump_material_apply_generation_for_pass() {
     shader_material::bump_material_apply_generation();
 }
 
+/// Size of the buffer being shaded, in cells: the value of ``tt_Resolution`` for the
+/// shaders run by the calling thread. Call it on every thread that shades, before the
+/// first cell of a pass.
+pub fn set_material_pass_resolution(col_count: usize, row_count: usize) {
+    shader_material::set_pass_resolution(col_count, row_count);
+}
+
 pub mod textured;
 
 use textured::*;
