@@ -713,6 +713,8 @@ class GlyphWell(TT3DViewStandAlone):
         # Done every frame as a resize replaces the buffer.
         self.rc.drawing_buffer.set_bit_size_front(6, 6, 6)
         self.rc.drawing_buffer.set_bit_size_back(6, 6, 6)
+        for material in (*self.enemy_materials, self.ship_material):
+            self.rc.material_buffer.set_shader_time(material, self.clock)
 
     def post_render_step(self) -> None:
         # From row 1: the frame rate bar of the launcher covers row 0.
