@@ -11,8 +11,10 @@ use std::sync::Arc;
 use tt3de_core::drawbuffer::drawbuffer::*;
 use tt3de_core::drawbuffer::glyphset::*;
 pub mod segment_cache;
+pub mod textual_export;
 use crate::utils::{convert_glm_vec2, convert_glm_vec3};
 use segment_cache::*;
+use textual_export::TextualExporter;
 
 #[pyclass]
 pub struct DrawingBufferPy {
@@ -32,6 +34,8 @@ pub struct DrawingBufferPy {
     color_triplet_class: Py<PyAny>,
 
     seg_cache: SegmentCache,
+    /// State of the run-merging export used by the Textual widgets (`to_textual_strips`).
+    textual_exporter: TextualExporter,
 
     pub default_segment: Py<PyAny>,
 }
@@ -102,6 +106,14 @@ impl DrawingBufferPy {
             &segment_class,
             &style_class,
         );
+        let textual_exporter = TextualExporter::new(
+            py,
+            4,
+            segment_class.clone().unbind(),
+            style_class.clone().unbind(),
+            color_class.clone().unbind(),
+            default_segment.getattr(py, "style")?,
+        );
         let (material_parallel_threads, material_pool) = material_parallelism_from_py(spec);
         Ok(DrawingBufferPy {
             opaque_db: DrawBuffer::new(max_row, max_col, 10.0, flip_x, flip_y),
@@ -115,6 +127,7 @@ impl DrawingBufferPy {
             color_class: color_class.into(),
             color_triplet_class: color_triplet_class.into(),
             seg_cache: segment_cache,
+            textual_exporter,
             default_segment,
         })
     }
@@ -149,11 +162,13 @@ impl DrawingBufferPy {
     }
     //set the number of bit for every channel of the front color.
     pub fn set_bit_size_front(&mut self, r: u8, g: u8, b: u8) {
-        self.seg_cache.set_bit_size_front(r, g, b)
+        self.seg_cache.set_bit_size_front(r, g, b);
+        self.textual_exporter.set_bit_size_front(r, g, b);
     }
     // set the number of bit for every channel of the back color.
     pub fn set_bit_size_back(&mut self, r: u8, g: u8, b: u8) {
-        self.seg_cache.set_bit_size_back(r, g, b)
+        self.seg_cache.set_bit_size_back(r, g, b);
+        self.textual_exporter.set_bit_size_back(r, g, b);
     }
 
     fn hard_clear(&mut self, init_value: f32) {
@@ -432,6 +447,56 @@ impl DrawingBufferPy {
         }
 
         PyList::new(py, outer_rows).unwrap().into()
+    }
+
+    /// Same picture as `to_textual_2`, built for speed on the Textual side: cells that
+    /// share the same reduced colours are merged into one `Segment` per run.
+    /// Returns one list of segments per row; every row is `max_x - min_x` cells wide.
+    fn to_textual_strips<'py>(
+        &mut self,
+        py: Python<'py>,
+        min_x: usize,
+        max_x: usize,
+        min_y: usize,
+        max_y: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.textual_exporter.export_rows(
+            py,
+            &self.opaque_db.canvas,
+            self.max_row,
+            self.max_col,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        )
+    }
+
+    /// Same picture again, as one string per row: the text Textual's `Strip.render`
+    /// produces for that row on a truecolor console. Creates no segment and no style.
+    fn to_textual_ansi<'py>(
+        &self,
+        py: Python<'py>,
+        min_x: usize,
+        max_x: usize,
+        min_y: usize,
+        max_y: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.textual_exporter.export_ansi_rows(
+            py,
+            &self.opaque_db.canvas,
+            self.max_row,
+            self.max_col,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        )
+    }
+
+    /// Number of `Style` objects held by the `to_textual_strips` cache.
+    pub fn get_style_cache_size(&self) -> usize {
+        self.textual_exporter.style_count()
     }
 }
 

@@ -11,6 +11,7 @@ from textual.strip import Strip
 
 from tt3de.glm_camera import GLMCamera
 from tt3de.render_context_rust import RustRenderContext
+from tt3de.textual.prerendered_strip import console_is_truecolor
 
 
 class FrameTimings:
@@ -125,6 +126,7 @@ class TT3DViewStandAlone(Container):
         if crop.width == 0:
             return [Strip([]) for h in range(crop.height)]
 
+        prerender = console_is_truecolor(self.app.console)
         ts = time()
         target_dt = 0 if self.target_dt is None else self.target_dt
         if ts > self.last_frame_time + target_dt:
@@ -132,13 +134,13 @@ class TT3DViewStandAlone(Container):
             self.update_frame()
 
             ts = time()
-            result = self.rc.to_textual_2(crop)
+            result = self.rc.to_textual_2(crop, prerender=prerender)
             if self.is_debugged():
                 self.frame_timings.to_textual_duration = time() - ts
             self.last_frame_time = time()
             return result
         else:
-            result = self.rc.to_textual_2(crop)
+            result = self.rc.to_textual_2(crop, prerender=prerender)
             return result
 
     @abstractmethod

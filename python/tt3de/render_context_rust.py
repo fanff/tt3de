@@ -15,6 +15,7 @@ from textual.geometry import Region
 from textual.strip import Strip
 
 from tt3de.glm_camera import GLMCamera
+from tt3de.textual.prerendered_strip import PRERENDER_SUPPORTED, PrerenderedStrip
 from tt3de.tt3de import (
     DrawingBufferPy,
     GeometryBufferPy,
@@ -171,15 +172,32 @@ class RustRenderContext:
             light_buffer=self.light_buffer,
         )
 
-    def to_textual_2(self, region: Region) -> List[Strip]:
-        res = self.drawing_buffer.to_textual_2(
-            min_x=region.x,
-            max_x=region.x + region.width,
-            min_y=region.y,
-            max_y=region.y + region.height,
-        )
+    def to_textual_2(self, region: Region, prerender: bool = False) -> List[Strip]:
+        """
+        Export a region of the canvas as Textual strips.
 
-        return [Strip(line) for line in res]
+        Args:
+            region: Region of the canvas, in cells.
+            prerender: Give Textual the rendered text of each row instead of its
+                segments (see ``tt3de.textual.prerendered_strip``). Only valid for
+                a truecolor console: pass ``console_is_truecolor(console)``.
+        """
+        width = region.width
+        max_x = region.x + width
+        max_y = region.y + region.height
+        if prerender and PRERENDER_SUPPORTED:
+            return [
+                PrerenderedStrip(ansi, width)
+                for ansi in self.drawing_buffer.to_textual_ansi(
+                    region.x, max_x, region.y, max_y
+                )
+            ]
+        return [
+            Strip(line, width)
+            for line in self.drawing_buffer.to_textual_strips(
+                region.x, max_x, region.y, max_y
+            )
+        ]
 
     def process_dirty(self):
         for elem in self.roots_nodes:
