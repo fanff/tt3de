@@ -51,7 +51,7 @@ TTSL names kernel operations with the **`tt_`** prefix (same convention as `tt_F
 | TTSL (specified) | OpenGL / GLSL analogue | Result | Tests |
 |------------------|------------------------|--------|-------|
 | `tt_texture(texture_index: int, coord: vec2) -> vec4` | `texture(sampler2D, vec2 P)` | Filtered RGBA sample at **normalized** `coord` (typically \([0,1]^2\); behavior outside the volume is engine-defined: clamp, repeat, or border). | yes |
-| `tt_texelFetch(texture_index: int, texel: vec2) -> vec4` | `texelFetch(gsampler2D, ivec2 P, int lod)` with **fixed lod** | **Unfiltered** lookup at integer texel coordinates \((x, y)\) passed as `texel` (integral values in a `vec2` carrier), always at the texture’s **base mip** (same idea as GLSL `texelFetch` with `lod == 0`; TTSL has no lod argument). | no |
+| `tt_texelFetch(texture_index: int, texel: vec2) -> vec4` (**not available yet**) | `texelFetch(gsampler2D, ivec2 P, int lod)` with **fixed lod** | **Unfiltered** lookup at integer texel coordinates \((x, y)\) passed as `texel` (integral values in a `vec2` carrier), always at the texture’s **base mip** (same idea as GLSL `texelFetch` with `lod == 0`; TTSL has no lod argument). | no |
 
 **Semantics**
 
@@ -81,50 +81,12 @@ returns zero / type `0` (empty).
 Spot lights, shadows, and engine-side Phong are out of scope; implement extra
 terms in TTSL if needed.
 
-## Primitives
+## Syntax and functions
 
-The table below is the intended GLSL-style surface for math and utilities. **Texture lookups use TTSL-prefixed names** (`tt_texture`, `tt_texelFetch`) even though most scalar/vector helpers mirror bare GLSL (`mix`, `clamp`, …). See [TTSL Compiler](ttsl_compiler.md) for what actually compiles and [Opcode Reference](opcode_reference.md) for the ISA dump.
-
-**Availability** is **Shipped**, **Planned**, or **Missing** on the TTSL compiler surface. **Shipped** means at least one spelling in the row is accepted by `all_passes_compilation` today (see **Notes / ranges** for the subset). **Planned** names may still have dump opcodes reserved—check the opcode reference—but they are not wired through this language surface yet. **Missing** rows describe intended builtins that are **not** parsed, lowered, or opcode-backed yet (often paired with engine work in Rust).
-
-| Availability | Function (GLSL-style) | Typical signatures (examples) | What it’s for | Notes / ranges |
-|---|---|---|---|---|
-| Shipped | tt_texture | `tt_texture(tex_index: int, coord: vec2) -> vec4` | 2D texture sample (filtered) | OpenGL **`texture(sampler2D, vec2)`**; pair `coord` with **`tt_TexCoord0`** / **`tt_TexCoord1`** like a varying |
-| Shipped | tt_lightCount / tt_lightType / tt_lightColor / tt_lightDirection / tt_lightPosition / tt_lightAttenuation | see **Lighting** above | Scene lights from `LightBuffer` | View-space after host `update_view_space`; not `globals_dict` keys |
-| Planned | tt_texelFetch | `tt_texelFetch(tex_index: int, texel: vec2) -> vec4` | Integer texel read (base mip) | Same role as **`texelFetch(..., ivec2 P, 0)`**; no lod parameter in TTSL; not implemented end-to-end in the compiler yet |
-| Shipped | mix | mix(a, b, t) -> T | Linear interpolation (lerp) | `t` usually [0..1]; TTSL: **`glm.mix`** (vec2/vec3/vec4 × vec2/vec3/vec4 × f32 → vecN). Bare **`mix`** not wired yet. |
-| Shipped | clamp | clamp(x, lo, hi) -> T | Clamp into a range | Bare **`clamp`** and **`glm.clamp`**; works on float/vec2/vec3/vec4 |
-| Shipped | min / max | min(a,b)->T, max(a,b)->T | Bounds / compare | **`max`** shipped (bare and **`glm.max`**); works on float/vec2/vec3/vec4. `min` deferred (not needed for lighting) |
-| Planned | smoothstep | smoothstep(e0, e1, x) -> T | Smooth threshold | Hermite curve; output in [0..1] when e0<e1 |
-| Planned | step | step(edge, x) -> T | Hard threshold | Returns 0 or 1 (component-wise) |
-| Shipped | abs / sign | abs(x)->T, sign(x)->T | Magnitude / sign | TTSL: **`abs`** only (unary opcode lowering). **`sign`** not implemented; GLSL defines `sign(0)=0` |
-| Shipped | floor / ceil / fract | floor(x)->T, ceil(x)->T, fract(x)->T | Tiling, patterns, quantization | Bare **`floor`** / **`ceil`** / **`fract`** and **`glm.floor`** / **`glm.ceil`** / **`glm.fract`**; works on float/vec2/vec3/vec4. `fract(x)=x-floor(x)` in [0..1) |
-| Shipped | mod | mod(x, y) -> T | Periodic wrap | Bare **`mod`** and **`glm.mod`**; GLSL-style `x - y * floor(x/y)` for float/vec2/vec3/vec4 (component-wise on vectors) |
-| Planned | pow | pow(x, y) -> T | Curves / gamma-like shaping | Be careful with negative bases |
-| Planned | sqrt / inversesqrt | sqrt(x)->T, inversesqrt(x)->T | Lengths, normalization helpers | `x` should be >= 0 for real sqrt |
-| Planned | exp / log | exp(x)->T, log(x)->T | Exponential / logarithmic shaping | Useful for tone mapping-ish curves |
-| Shipped | sin / cos / tan | sin(x)->T, cos(x)->T, tan(x)->T | Oscillation / waves | TTSL: **`sin`** only (bare **`sin`** and **`glm.sin`**); input in radians. **`cos`** / **`tan`** are parsed on some paths but do not codegen yet |
-| Planned | asin / acos / atan | asin(x)->T, acos(x)->T, atan(y,x)->T | Angles from values | `asin/acos` domain [-1..1] |
-| Planned | radians / degrees | radians(deg)->T, degrees(rad)->T | Unit conversion | Convenience |
-| Shipped | dot | dot(a,b)->float | Lighting, projections | Bare **`dot`** and **`glm.dot`**; works on vec2/vec3/vec4 |
-| Planned | cross | cross(a,b)->vec3 | Perpendicular vector | Only vec3 |
-| Shipped | length | length(v)->float | Vector magnitude | Bare **`length`** and **`glm.length`**; works on vec2/vec3/vec4 |
-| Shipped | normalize | normalize(v)->T | Unit-length vector | Bare **`normalize`** and **`glm.normalize`**; works on vec2/vec3/vec4. Zero-length input returns zero vector (guarded in the Cranelift lowerer) |
-| Planned | distance | distance(a,b)->float | Metric distance | |
-| Missing | tt_linear_depth | ``tt_linear_depth(z: float) -> float`` | Linear eye-space / clip-distance factor for fog and depth grading | Intended to convert a **stored depth** (e.g. ``tt_FragDepth`` or a reconstructed linear depth in engine units) into a stable **[0..1]** scalar using the active **``tt_Near``** / **``tt_Far``** uniforms supplied by Rust—so shaders avoid ad‑hoc formulas that duplicate projection constants. Exact mapping (hyperbolic vs linear clip space) will match whatever the renderer documents for ``tt_FragDepth`` once ``tt_Near`` / ``tt_Far`` ship; until then demos keep manual math. Not in the compiler or runtime. |
-| Planned | reflect | reflect(I, N)->T | Reflection vector | `N` should be normalized |
-| Planned | refract | refract(I, N, eta)->T | Refraction vector | `eta` is n1/n2; returns 0-vector on total internal reflection (GLSL behavior) |
-| Planned | faceforward | faceforward(N, I, Nref)->T | Choose normal orientation | Helps ensure N faces viewer/light |
-| Planned | any / all | any(bvec)->bool, all(bvec)->bool | Boolean reductions | For vector bools if you have them (or emulate) |
-| Planned | lessThan / greaterThan / equal / notEqual | lessThan(a,b)->bvec, equal(a,b)->bvec | Vector comparisons | If you don’t have bvec types, you can omit or return bool via `all()` patterns |
-| Planned | isnan / isinf | isnan(x)->bvec/bool, isinf(x)->bvec/bool | Robustness / debugging | Optional but handy in shader languages |
-| Planned | fma | fma(a,b,c)->T | Fused multiply-add | If available, improves precision/perf |
-| Planned | dFdx / dFdy | dFdx(x)->T, dFdy(x)->T | Screen-space derivatives | Niche but powerful; needs neighbor access (per 2x2 quad concept) |
-| Planned | fwidth | fwidth(x)->T | `abs(dFdx)+abs(dFdy)` | Great for anti-aliased lines/signed-distance fields (SDF) style edges |
-| Planned | round / trunc | round(x)->T, trunc(x)->T | Quantization | Optional; useful for glyph selection / palette quantization |
-| Planned | frexp / ldexp | frexp(x, out exp)->T, ldexp(x, exp)->T | Mantissa/exponent ops | Very niche; can skip unless you want full GLSL parity |
-| Planned | bitwise (int) | & \| ^ ~ << >> | Masks, packing, hashing | If your “int” is real int, these are very useful for RNG/patterns |
-
+[What you can write in TTSL](ttsl_authoring.md) lists the statements, operators
+and functions that work today, with replacements for the missing ones. When a
+shader does not compile, see the [error guide](ttsl_errors.md). Functions that
+are not available yet are on the [roadmap](ttsl_roadmap.md).
 
 ABI: Opcode Reference
 ---------------------
