@@ -32,7 +32,7 @@ a scene that already exists.
 | `3d/polygon_visualizer.py` | Square, circle and axis gizmos | `Prefab3D.unitary_square`, `unitary_circle`, `gizmo_lines` | none |
 | `3d/some_models.py` | Textured cubes and a car model | `fast_load`, texture materials, `on_event` | `models/` |
 | `3d/city_01.py`, `3d/city_02.py` | A rotating town model you can walk through | `fast_load`, `TT3DFpsView` | `models/cities/` |
-| `3d/dust.py` | A large game level you can walk through | `load_obj`, `TT3DFpsView`, large buffers | downloaded on first run |
+| `3d/dust.py` | A large game level you can walk through, with sun, haze and sky | `load_obj`, `TT3DFpsView`, large buffers, one TTSL shader per texture, `LightBuffer`, sky sphere | downloaded on first run |
 | `3d/ttsl_texture_cube.py` | A textured rotating cube | TTSL, `tt_texture` | `models/test_screen32.bmp` |
 | `3d/ttsl_texture_half_block_cube.py` | The same cube with twice the vertical detail | TTSL, `tt_TexCoord1`, `▀` half block | `models/test_screen32.bmp` |
 | `3d/ttsl_texture_cube_modes.py` | Full block vs half block, nearest vs bilinear | TTSL, texture filter modes | `models/test_screen32.bmp` |
