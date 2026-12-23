@@ -45,6 +45,8 @@ a scene that already exists.
 | `3d/lantern_lake.py` | Lanterns rising over a lake that mirrors them | TTSL, procedural sky, transparency, `LightBuffer`, `tt_FragCoord` | none |
 | `3d/neon_drive.py` | An endless neon road towards a striped sunset | TTSL, three shaders through one helper, half block, reshaped cube prefab, `tt_ViewPos` fog, `LightBuffer` | none |
 | `3d/winter_night.py` | A pine tree with a twinkling garland under an aurora, in falling snow | TTSL, cones from `unitary_circle`, `LightBuffer` (one light per bulb), glyph points drawn over the scene (transparent pass), half block | none |
+| `3d/crystal_cave.py` | A dark cave of crystals lit by a wisp that follows the mouse; a click leaves a colored ember, the wheel changes the height, `c` clears | TTSL, `on_event` (mouse and keys), cursor unprojected to a 3D ray, `LightBuffer` lights moved at run time, specular highlight, spikes from `unitary_circle`, glyph points, half block | none |
+| `3d/fireworks.py` | Fireworks over a night skyline: a click sends a rocket to the cursor, `space` fires a salvo; each burst lights the towers and the water | TTSL, `on_event` (mouse and keys), cursor unprojected to a 3D ray, pools of glyph points, `set_material_id` at run time, one `LightBuffer` light per burst, hashed windows on cubes, half block | none |
 
 ## Tools
 
@@ -60,13 +62,14 @@ a scene that already exists.
 | The least code that draws something | `2d/standalone.py`, `3d/triangle_test.py` |
 | A first TTSL shader | `2d/ttsl_square.py` |
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
-| Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py` |
+| Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py`, `3d/dust.py` (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `3d/ttsl_fog_glyph_shadows.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
 | Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
 | Lighting a loaded, textured model | `3d/dust.py` |
-| Keyboard and mouse | `2d/mouse_pointer.py`, `3d/city_01.py` |
-| A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py`, `3d/neon_drive.py`, `3d/winter_night.py` |
-| Glyphs drawn over a shaded background | `3d/winter_night.py` (snowflakes) |
+| Keyboard and mouse | `2d/mouse_pointer.py`, `3d/city_01.py`, `3d/crystal_cave.py`, `3d/fireworks.py` |
+| The mouse acting on a 3D scene | `3d/crystal_cave.py` (cursor to a ray, then to the floor), `3d/fireworks.py` |
+| A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py`, `3d/neon_drive.py`, `3d/winter_night.py`, `3d/crystal_cave.py`, `3d/fireworks.py` |
+| Glyphs drawn over a shaded background | `3d/winter_night.py` (snowflakes), `3d/fireworks.py` (sparks) |
 | A prefab reshaped into another mesh | `3d/neon_drive.py` (cube to pyramid), `3d/lantern_lake.py` |
