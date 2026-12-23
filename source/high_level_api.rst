@@ -32,6 +32,16 @@ Minimal app structure
             yield Header()
             yield DemoView()
 
+.. note::
+
+   The view is a Textual widget, so some attribute names are already taken.
+   ``self.tree = ...`` fails with ``AttributeError: property 'tree' of '...'
+   object has no setter``; ``self.app``, ``self.screen``, ``self.parent``,
+   ``self.children``, ``self.styles``, ``self.size`` and ``self.name`` belong to
+   Textual too. The view itself uses ``self.rc`` (render context) and
+   ``self.camera``. Give scene objects a more specific name, such as
+   ``self.pine`` or ``self.world``.
+
 
 Buffer sizes
 ------------
@@ -94,6 +104,18 @@ storage grows when needed.
    The geometry and primitive buffers fail **silently**. If part of a scene is
    missing, or triangles disappear when more of the scene comes into view, raise
    ``geometry_buffer_size`` and ``primitive_buffer_size`` first.
+
+.. warning::
+
+   Nodes added in ``initialize`` take their transform entry when the **first
+   frame** is drawn. A scene with more than 64 nodes and the default
+   ``transform_buffer_size`` therefore starts without error, then fails while
+   rendering with ``PanicException: index out of bounds: the len is 64 but the
+   index is 64``. The headless tools do not show that message: both
+   ``scripts/dev_tt3de_screenshot.py`` and ``scripts/dev_demo_bench.py`` stop
+   with ``WaitForScreenTimeout: Timed out while waiting for widgets to process
+   pending messages``. When you see that timeout, count the nodes of the scene
+   (every point is one node) and raise ``transform_buffer_size``.
 
 To size the buffers, count what the scene creates. A
 ``Prefab3D.latlong_uv_sphere(stacks=s, slices=n)`` has ``(s + 1) * (n + 1)``
@@ -632,6 +654,56 @@ and whose apex is at ``(0, 1)``. V is still the height, so
 closest edge is the smallest of ``u``, ``v`` and ``1 - u - v``. Working
 references: ``demos/3d/neon_drive.py`` (pyramids) and
 ``demos/3d/lantern_lake.py`` (narrowed base).
+
+Glyph points over a shaded background
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A point drawn with ``add_static(front, back, glyph)`` fills its whole cell: the
+glyph takes the front color and the rest of the cell takes the back color. Over
+a black background this is invisible. Over a shaded sky, each snowflake or star
+sits in a black box.
+
+To keep what is behind, the point must write only its glyph and its front
+color, and be drawn in the transparent pass, after the background:
+
+.. code-block:: python
+
+    from tt3de.tt3de import find_glyph_indices_py, materials
+
+    def glyph_material(self, glyph: str, rgb) -> int:
+        cell = materials.StaticColorPy(
+            True,   # front: write the glyph color
+            False,  # back: keep the color already in the cell
+            True,   # glyph: write the glyph
+            (*rgb, 255),
+            (0, 0, 0, 0),
+            find_glyph_indices_py(glyph) % 256,
+            blend_mode="alpha_blend",
+            glyph_policy="replace_from_shader",
+        )
+        return self.rc.material_buffer.add_static_color(cell)
+
+    flake = Prefab3D.unitary_Point()
+    flake.material_id = self.glyph_material("*", (255, 255, 255))
+    flake.transparent = True  # before append_root / add_child
+    self.rc.append_root(flake)
+
+Three details:
+
+- ``transparent = True`` is required. In the opaque pass only one node is
+  shaded per cell, so the background behind the point would not be drawn at
+  all.
+- Behind a ``▀`` half-block shader, the cell keeps its **lower** sample as
+  background; the upper one is replaced by the glyph color.
+- ``find_glyph_indices_py`` returns a negative number for glyphs of the upper
+  half of the table (``"★"`` gives ``-39``, ``"•"`` gives ``-15``), and
+  ``add_static`` / ``StaticColorPy`` then raise ``OverflowError: out of range
+  integral type conversion attempted``. Wrap the index with ``% 256`` as above.
+  A result of ``-1`` means the glyph is not in the table: choose another one.
+
+One point is one node: a few hundred of them need a larger
+``transform_buffer_size`` (see `Buffer sizes`_). Working reference:
+``demos/3d/winter_night.py`` (snowflakes and the star).
 
 Lat-long UV sphere
 ^^^^^^^^^^^^^^^^^^
