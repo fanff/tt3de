@@ -28,6 +28,7 @@ a scene that already exists.
 | `2d/murmuration.py` | A flock of glyph birds folding over a dusk sky: it follows the mouse, a click sends a hawk that splits it, the wheel changes the number of birds | `TT2DPoints` pool, `set_material_id` by heading, glyph points drawn over a shaded background (transparent pass), `on_event` (move, click, wheel), `delta_time` simulation with a neighbour grid, TTSL sky, `tt_Resolution`, half block | none |
 | `2d/spirograph.py` | A spirograph drawing rosettes with its wheels turning: left / right change the lobes, up / down the pen, `space` clears, the wheel zooms | `TT2DLines`, `segment_uv` as data for the shader (progress, half cell), TTSL on lines, transparency, buffers rebuilt at run time, 2D zoom, `on_event` (keys and scroll) | none |
 | `2d/dune_caravan.py` | A camel caravan crossing a layered desert you travel through: arrows or drag move, the wheel zooms, `m` changes the scale mode, `t` the time of day | 2D camera position, zoom and scale modes, parallax layers in one TTSL shader, `LightBuffer` as run-time uniforms, transparency, distance-field texture made in code, half block, `on_event` (mouse and keys) | none |
+| `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water, with a finale every 20 seconds | TTSL, `TT2DPoints` scaled by their transform, `TT2DLines` trails, `TT2DPolygon` discs, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block, 7-bit color | none |
 
 ## 3D
 
@@ -69,11 +70,12 @@ a scene that already exists.
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py`, `3d/dust.py` (switch with `m`) |
-| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `3d/ttsl_fog_glyph_shadows.py` |
+| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
 | Many moving nodes | `2d/murmuration.py` |
 | A node hierarchy in motion | `2d/clockwork.py` |
+| A complete 2D scene | `2d/fireworks.py`, `2d/dune_caravan.py`, `2d/murmuration.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
 | Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
 | Lighting a loaded, textured model | `3d/dust.py` |
