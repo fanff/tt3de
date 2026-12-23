@@ -60,7 +60,7 @@ with a dot: `1.0`, not `1`.
 | `vec * float`, `float * vec`, `vec / float` | |
 | `-x`, `-v` | |
 | `>` `>=` `<` `<=` | On `float` only |
-| `and`, `or` | Between comparisons |
+| `and` | Between comparisons |
 | `v.x` `v.y` `v.z` `v.w` | Reading only |
 | `vec3(x, y, z)`, `glm.vec3(x, y, z)` | One `float` per component; same for `vec2`, `vec4` |
 
@@ -72,6 +72,7 @@ with a dot: `1.0`, not `1`.
 | `v.xy`, `v.r` | `vec2(v.x, v.y)`, `v.x` |
 | `==`, `!=` | A range: `if x > 2.5 and x < 3.5:` |
 | `not (x > 1.0)` | `if x <= 1.0:` |
+| `if a > 0.5 or b > 0.5:` | Two `if` blocks, one per test. `or` compiles but gives a wrong result: see [Known issues](#known-issues) |
 | `0.0 < x < 1.0` | `x > 0.0 and x < 1.0` |
 | `x % y`, `x ** 2.0` | `mod(x, y)`, `x * x` |
 

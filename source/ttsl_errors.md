@@ -72,3 +72,123 @@ vectors.
 | The animation is frozen | Pass `time_f32_reg` to `ShaderPy`, and call `material_buffer.set_shader_time(...)` every frame |
 | A uniform is always zero | `reg_settings.set_variable(...)` must be called before `get_register_list()` |
 | The shader also covers the empty background | Material `0` is used for empty cells: add a static material first |
+| Part of a surface is black | An `if` test written with `or`: see [Known issues](#known-issues) |
+
+(known-issues)=
+## Known issues
+
+These are bugs of the compiler, not rules of the language. They are listed here
+so that you do not lose time on them.
+
+### `or` in an `if` test gives black
+
+```python
+rgb: vec3 = base
+if edge < 0.03 or stripe < 0.1:
+    rgb = u_neon
+```
+
+When one of the tests is true the result is right. When **both are false**,
+every variable assigned inside the `if` reads as zero after it, instead of
+keeping its earlier value: here `rgb` is black, not `base`. Adding an `else`
+does not help. There is no error message.
+
+Write one `if` per test:
+
+```python
+rgb: vec3 = base
+if edge < 0.03:
+    rgb = u_neon
+if stripe < 0.1:
+    rgb = u_neon
+```
+
+`and` is not affected.
+
+### A warning is printed for valid shaders
+
+`all_passes_compilation` may print this, once or several times:
+
+```text
+Warning: instruction after return/jump without label.
+  Instr: IRInstr(op=<OpCodes.COMMENT: 'comment'>, ...
+```
+
+It is about a comment line in the generated code. The shader is compiled
+correctly; ignore the message.
+
+(debugging)=
+## Debugging a shader that draws the wrong thing
+
+A shader has no `print`. To see a value, **draw it as a color**.
+
+### Show one value at a time
+
+Replace the end of the shader with a `return` of the value you doubt. Keep the
+rest of the code above it: unused lines do no harm.
+
+| To check | Return this color | What you should see |
+|---|---|---|
+| Texture coordinates | `vec4(tt_TexCoord0.x, tt_TexCoord0.y, 0.0, 1.0)` | Black where UV is `(0, 0)`, red towards U = 1, green towards V = 1 |
+| Normals | `n: vec3 = abs(normalize(tt_Normal))`, then `vec4(n.x, n.y, n.z, 1.0)` | One flat color per face; red faces look along X, green along Y, blue along Z (view space) |
+| Distance to the camera | `d: float = clamp(length(tt_ViewPos) / 50.0, 0.0, 1.0)`, then `vec4(d, d, d, 1.0)` | Dark near, bright far |
+| A light | `c: vec3 = tt_lightColor(0)`, then `vec4(c.x, c.y, c.z, 1.0)` | The color you gave to `set_point` / `set_directional` |
+| Any `float` of yours | `vec4(x, x, x, 1.0)`, after bringing it between 0 and 1 | Black for 0, white for 1 |
+| A test | `if test:` return red, otherwise return blue | Where the test is true |
+
+Then move down the shader, one value after the other, until a picture is not
+what you expect. The mistake is between the last good value and the first bad
+one.
+
+If every input looks right and the final color is still wrong, the cause is
+often the control flow: check the [known issues](#known-issues) and the table
+above.
+
+### Look at the picture without a terminal
+
+Capture the same moment before and after each change, into `artifacts/`:
+
+```bash
+uv run python scripts/dev_tt3de_screenshot.py -o artifacts/debug_uv.svg \
+    --app demos/3d/neon_drive.py:NeonDriveApp --width 160 --height 48 --time 7
+```
+
+[Previewing a demo without a terminal](demo_preview.md) describes the options
+and how to get a PNG.
+
+To keep the demo file clean, put the debug variant in a small script in
+`artifacts/` that imports the demo, replaces its shader source, and exposes the
+same `App` class.
+
+### Run a shader on chosen numbers
+
+For a pure calculation, you do not need a scene. `ShaderPy.run_seeded()` runs
+the shader once and returns its three results:
+
+```python
+from tt3de.tt3de import materials
+from tt3de.ttsl.compiler import all_passes_compilation
+
+SRC = """
+def f() -> tuple[vec4, vec4, int]:
+    c: vec4 = vec4(0.2, 0.4, 0.6, 1.0)
+    if u_a > 0.5 and u_b > 0.5:
+        c = vec4(1.0, 1.0, 1.0, 1.0)
+    return (c, c, 0)
+"""
+
+bytecode, regs = all_passes_compilation(SRC, "f", {"u_a": float, "u_b": float})
+regs.set_variable("u_a", 1.0)
+regs.set_variable("u_b", 0.0)
+shader = materials.ShaderPy(
+    bytecode,
+    register_seed=regs.get_register_list(),
+    ssa_json=regs.ssa_json(),
+    default_glyph=None,
+)
+front, back, glyph = shader.run_seeded()
+print(front)  # vec4( 0.2, 0.4, 0.6, 1 ): one test is false, so the first color is kept
+```
+
+Give the values to test as uniforms, and call it again with other values. This
+is how the `or` issue above was narrowed down to four runs.

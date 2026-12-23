@@ -283,6 +283,59 @@ Three rules:
 Working references: ``demos/3d/ttsl_fog.py`` (one color per wall) and
 ``demos/3d/ttsl_planet.py`` (four bodies, one shader).
 
+One helper for every shader of a scene
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A scene with several **different** shaders (a sky, a floor, some objects)
+repeats the same steps for each of them. Put them in one method of the view.
+It compiles the source, sets the uniforms given as keyword arguments, adds the
+material, and remembers its id for the time update:
+
+.. code-block:: python
+
+    def add_shader(self, src: str, entry: str, blend_mode=None, **uniforms) -> int:
+        # Uniform types come from the values: 1.5 -> float, glm.vec3(...) -> vec3.
+        types = {name: type(value) for name, value in uniforms.items()}
+        bytecode, regs = all_passes_compilation(
+            src, entry, {GLOBAL_VAR_TT_TIME: float, **types}
+        )
+        for name, value in uniforms.items():
+            regs.set_variable(name, value)
+        shader = materials.ShaderPy(
+            bytecode,
+            default_glyph=find_glyph_indices_py("▀"),
+            time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
+            register_seed=regs.get_register_list(),
+            ssa_json=regs.ssa_json(),
+            blend_mode=blend_mode,
+        )
+        self.shader_ids.append(self.rc.material_buffer.add_shader(shader))
+        return self.shader_ids[-1]
+
+    def initialize(self) -> None:
+        self.rc.material_buffer.add_static((0, 0, 0), (0, 0, 0), 0)  # slot 0
+        self.shader_ids: list[int] = []
+        sky_mat = self.add_shader(SKY_SRC, "sky")
+        red_mat = self.add_shader(WALL_SRC, "wall", u_color=glm.vec3(0.9, 0.2, 0.2))
+        water_mat = self.add_shader(WATER_SRC, "water", blend_mode="alpha_blend")
+
+    def before_render_step(self) -> None:
+        t = float(self.time_since_start())
+        for mat_id in self.shader_ids:
+            self.rc.material_buffer.set_shader_time(mat_id, t)
+
+Notes:
+
+- Create ``self.shader_ids`` and the static material of slot 0 **before** the
+  first call.
+- Pass uniform values with their exact type: ``2.0`` and not ``2`` for a
+  ``float``, ``glm.vec3(...)`` and not a tuple for a ``vec3``.
+- Each call compiles the source again. This is fine for a few materials; for
+  many variants of one shader, compile once and use ``fork()`` as shown above.
+- Every shader gets ``tt_Time``, whether it reads it or not.
+
+Working references: ``demos/3d/lantern_lake.py`` and ``demos/3d/neon_drive.py``.
+
 
 Lighting
 --------
@@ -490,6 +543,95 @@ Adding primitive meshes
             tri.local_transform = glm.translate(glm.vec3(0.0, 1.0, 0.0))
             root.add_child(tri)
             self.rc.append_root(root)
+
+Prefab shapes: size, position and UV
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To place a prefab, or to draw a pattern on it from a shader, you need to know
+where it sits before any transform and how its texture coordinates run.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 38 38
+
+   * - Prefab
+     - Shape before any transform
+     - Texture coordinates
+   * - ``unitary_triangle()``
+     - Corners ``(0,0,0)``, ``(1,0,0)``, ``(1,1,0)``, in the XY plane
+     - ``U = x``, ``V = y``
+   * - ``unitary_square()``
+     - ``x`` and ``y`` from 0 to 1, ``z = 0``. One **corner** is at the origin,
+       not the center
+     - ``U = x``, ``V = y``: U grows towards +X, V towards +Y
+   * - ``unitary_circle(n)``
+     - Disc of radius 0.5 centered on the origin, in the XY plane, ``n`` segments
+     - ``U = 0.5 + x``, ``V = 0.5 + y``
+   * - ``unitary_cube(half_extent=0.5)``
+     - Centered on the origin, from ``-half_extent`` to ``+half_extent`` on each
+       axis
+     - Each face has the full 0 to 1 square. On the four side faces V is 0 at
+       the bottom and 1 at the top
+   * - ``latlong_uv_sphere(radius, ...)``
+     - Centered on the origin, poles on the Y axis
+     - U goes once around the Y axis. V is 0 at the +Y pole and 1 at the -Y pole
+   * - ``unitary_Point()``
+     - One point at the origin
+     - Not used
+   * - ``unitary_line(axis)``
+     - From the origin to 1 on the chosen axis (0 = X, 1 = Y, 2 = Z)
+     - From ``(0, 0)`` to ``(1, 1)`` along the line
+
+The triangle, the square and the circle are flat and visible from the ``-Z``
+side only (see `Culling, winding, and normals`_). The cube and the sphere are
+visible from the outside.
+
+**A backdrop** facing a camera that looks towards +Z needs no rotation. Move
+the corner and scale; V goes up:
+
+.. code-block:: python
+
+    sky = Prefab3D.unitary_square()
+    sky.material_id = sky_mat
+    # 240 wide, 60 high, centered on x = 0, standing on y = 0, at z = 60
+    sky.local_transform = glm.translate(glm.vec3(-120, 0, 60)) * glm.scale(
+        glm.vec3(240, 60, 1)
+    )
+
+**A floor** is the same square laid down with a quarter turn around X. It is
+then visible from above; U still follows +X and V now follows +Z:
+
+.. code-block:: python
+
+    floor = Prefab3D.unitary_square()
+    floor.material_id = floor_mat
+    # x from -80 to 80, z from -10 to 60, at y = 0
+    floor.local_transform = (
+        glm.translate(glm.vec3(-80, 0, -10))
+        * glm.rotate(glm.radians(90.0), glm.vec3(1, 0, 0))
+        * glm.scale(glm.vec3(160, 70, 1))
+    )
+
+In the shader, ``tt_TexCoord0.x * 160.0`` is then a distance in world units
+across the floor, and ``tt_TexCoord0.y * 70.0`` along it.
+
+**Reshaping a prefab.** A prefab is a plain list of vertices until it is added
+to the render context, so you can move them first. Texture coordinates are not
+changed. Collapsing the top of a cube gives a pyramid:
+
+.. code-block:: python
+
+    pyramid = Prefab3D.unitary_cube()
+    for p in pyramid.vertex_list:
+        # top corners go to the apex; the base moves from y = -0.5 to y = 0
+        p.x, p.y, p.z = (0.0, 1.0, 0.0) if p.y > 0 else (p.x, 0.0, p.z)
+
+Each side is now a triangle whose base runs from UV ``(0, 0)`` to ``(1, 0)``
+and whose apex is at ``(0, 1)``. V is still the height, so
+``fract(tt_TexCoord0.y * 5.0)`` draws horizontal bands, and the distance to the
+closest edge is the smallest of ``u``, ``v`` and ``1 - u - v``. Working
+references: ``demos/3d/neon_drive.py`` (pyramids) and
+``demos/3d/lantern_lake.py`` (narrowed base).
 
 Lat-long UV sphere
 ^^^^^^^^^^^^^^^^^^

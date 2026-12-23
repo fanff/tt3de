@@ -30,6 +30,16 @@ the Textual `App` of the demo, not the view.
 | `--delay S` | Real seconds to wait before the capture (default `0`). |
 | `--title TEXT` | Title drawn in the window frame of the SVG. |
 
+## Where to put the files: `artifacts/`
+
+Write captures, converted images and any other temporary file to the
+`artifacts/` folder at the repository root, as the examples on this page do.
+Git ignores that folder: nothing in it is committed, and you can delete it at
+any time. The script creates it when it is missing.
+
+This is the place to iterate on a scene: capture, look, change the code,
+capture again, and keep the earlier files next to the new ones to compare.
+
 ## Choosing the moment: `--time`
 
 Without `--time` the capture shows the first frames of the animation.
