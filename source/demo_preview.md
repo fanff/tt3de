@@ -74,6 +74,12 @@ inkscape artifacts/planet.svg --export-type=png
 
 ## What to look for
 
+- **The capture stops with `WaitForScreenTimeout`**: the scene failed while
+  drawing its first frame, most often because it has more nodes than
+  `transform_buffer_size` (see *Buffer sizes* in
+  [High Level API](high_level_api.rst)).
+- **Glyph points sit in black boxes**: see *Glyph points over a shaded
+  background* in [High Level API](high_level_api.rst).
 - **Nothing drawn, or parts missing**: check the camera position and
   `dist_min`, then the buffer sizes (see *Buffer sizes* in
   [High Level API](high_level_api.rst)); two of the buffers drop content
