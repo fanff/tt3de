@@ -10,6 +10,14 @@ on:
   push:
     tags:
       - "v*"
+  # Build (never publish) the wheels when packaging inputs change, so breakage
+  # shows up in review instead of on release day.
+  pull_request:
+    paths:
+      - ".github/workflows/pypi.yml"
+      - "pyproject.toml"
+      - "Cargo.lock"
+      - "**/Cargo.toml"
 
 permissions:
   contents: read
@@ -18,12 +26,11 @@ jobs:
   linux:
     runs-on: ${{ matrix.platform.runner }}
     strategy:
+      fail-fast: false
       matrix:
         platform:
           - runner: ubuntu-latest
             target: x86_64
-          - runner: ubuntu-latest
-            target: x86
           # - runner: ubuntu-latest
           #   target: aarch64
           # - runner: ubuntu-latest
@@ -44,7 +51,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist -i 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t pypy3.11
           sccache: "true"
           manylinux: auto
       - name: Upload wheels
@@ -56,12 +63,11 @@ jobs:
   musllinux:
     runs-on: ${{ matrix.platform.runner }}
     strategy:
+      fail-fast: false
       matrix:
         platform:
           - runner: ubuntu-latest
             target: x86_64
-          - runner: ubuntu-latest
-            target: x86
           # - runner: ubuntu-latest
           #   target: aarch64
           # - runner: ubuntu-latest
@@ -78,7 +84,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist --find-interpreter
+          args: --release --out dist -i 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t pypy3.11
           sccache: "true"
           manylinux: musllinux_1_2
       - name: Upload wheels
@@ -90,6 +96,7 @@ jobs:
   windows:
     runs-on: ${{ matrix.platform.runner }}
     strategy:
+      fail-fast: false
       matrix:
         platform:
           - runner: windows-latest
@@ -103,7 +110,12 @@ jobs:
           node-version: "24"
       - uses: actions/setup-python@v5
         with:
-          python-version: 3.x
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.14
+            3.15
           architecture: ${{ matrix.platform.target }}
       - name: Build wheels
         uses: PyO3/maturin-action@v1
@@ -120,11 +132,12 @@ jobs:
   macos:
     runs-on: ${{ matrix.platform.runner }}
     strategy:
+      fail-fast: false
       matrix:
         platform:
           # - runner: macos-12
           #   target: x86_64
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64
     steps:
       - uses: actions/checkout@v4
@@ -133,7 +146,12 @@ jobs:
           node-version: "24"
       - uses: actions/setup-python@v5
         with:
-          python-version: 3.x
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.14
+            3.15
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:

@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use tt3de_core::texturebuffer::toglyph_methods::ToGlyphMethod;
 
 #[derive(Clone)]
-#[pyclass(subclass)]
+#[pyclass(subclass, from_py_object)]
 pub struct ToGlyphMethodPy {
     pub met_id: usize,
     pub glyph_idx: u8,

@@ -16,7 +16,7 @@ use pyo3::prelude::*;
 /// A Python module implemented in Rust. The name of this function must match
 /// the `lib.name` setting in the `Cargo.toml`, else Python will not be able to
 /// import the module.
-#[pymodule]
+#[pymodule(gil_used = true)]
 fn tt3de(m: &Bound<'_, PyModule>) -> PyResult<()> {
     use crate::{
         material::materials_py::*,
