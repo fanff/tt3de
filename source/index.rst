@@ -61,47 +61,52 @@ Simple example on how to use the engine:
 .. code-block:: python
 
 
+    from pyglm import glm
+    from textual.app import App, ComposeResult
+    from textual.widgets import Header
+
     from tt3de.asset_fastloader import MaterialPerfab
     from tt3de.prefab3d import Prefab3D
-    from tt3de.textual_widget import StandAloneTT3DView
+    from tt3de.textual_standalone import TT3DViewStandAlone
+    from tt3de.tt_3dnodes import TT3DNode
 
-    class GLMTester(StandAloneTT3DView):
 
+    class CubeView(TT3DViewStandAlone):
         def initialize(self):
-            # prepare a bunch of material
+            # load a default set of textures and materials
             self.rc.texture_buffer, self.rc.material_buffer = MaterialPerfab.rust_set_0()
+
+            # place the camera and point it at the scene
+            self.camera.move_at(glm.vec3(0, 1.5, -4))
+            self.camera.point_at(glm.vec3(0, 0, 0))
+
             # create a root 3D node that will contain all the 3D objects
-            self.root3Dnode = TT3DNode()
+            self.root = TT3DNode()
+            self.cube = Prefab3D.unitary_cube()
+            self.cube.material_id = 11
+            self.root.add_child(self.cube)
 
-            # load a cube object from a .obj file
-            cube = fast_load("models/cube.obj")
-            cube.material_id = 11
-            cube.local_transform = glm.translate(glm.vec3(-4.1, 0, 0))
-            # attach the cube to the root 3D node
-            self.root3Dnode.add_child(cube)
+            # attach the scene to the render context
+            self.rc.append_root(self.root)
 
-        def update_step(self, timediff):
-            ... # function executed every frame before rendering
+        def update_step(self, delta_time):
+            # executed every frame before rendering
+            angle = self.time_since_start()
+            self.cube.set_local_transform(glm.rotate(angle, glm.vec3(0, 1, 0)))
 
         def post_render_step(self):
-            ... # function executed after the rendering step
+            pass  # executed after each frame
 
-        async def on_event(self, event: events.Event):
-            await super().on_event(event)
-
-            ... # global event management
 
     # define the Textual main application
-    class Demo3dView(App):
+    class CubeApp(App):
         def compose(self) -> ComposeResult:
             yield Header()
-            yield GLMTester()
+            yield CubeView()
+
 
     if __name__ == "__main__":
-        app = Demo3dView()
-        app.run()
-
-
+        CubeApp().run()
 
 
 .. toctree::
@@ -112,5 +117,8 @@ Simple example on how to use the engine:
    high_level_api
    low_level_api
    ttsl
+   ttsl_authoring
+   ttsl_errors
+   ttsl_roadmap
    ttsl_compiler
    opcode_reference

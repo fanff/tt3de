@@ -6,7 +6,8 @@ The main implementation is in `python/tt3de/ttsl/compiler.py`, and the IR/CFG da
 ## Example TTSL source
 
 Built-in names follow the OpenGL/GLSL `gl_<CamelCase>` convention as `tt_<CamelCase>`
-(see [TTSL spec](ttsl.md), including **Shipped** vs **Planned** rows).
+(see the [TTSL spec](ttsl.md)). For the supported syntax and functions, see
+[What you can write in TTSL](ttsl_authoring.md); for failures, the [error guide](ttsl_errors.md).
 
 ### `globals_dict`: what goes in it
 
@@ -126,8 +127,6 @@ Compile it with the same `globals_dict={"tt_Time": float}` shape as the minimal 
 
 **Light accessors:** `tt_lightCount()`, `tt_lightType(i)`, `tt_lightColor(i)`, `tt_lightDirection(i)`, `tt_lightPosition(i)`, and `tt_lightAttenuation(i)` are compiler built-ins (not `globals_dict` keys). Cranelift lowers them to libcalls against the bound `LightBuffer`. `RustRenderContext.render` updates view-space fields before material apply.
 
-Note: `glm.mix` is not yet typable in `type_of(...)`, so prefer arithmetic or other supported ops until mix is wired end-to-end.
-
 ## Where compilation starts
 
 The public entry point is:
@@ -200,20 +199,18 @@ The compiler is strongly typed at IR level (`IRType`): `F32`, `I32`, `BOOL`, `V2
 
 ## Supported language features (current code)
 
-The current implementation supports a focused shader-style subset:
+[What you can write in TTSL](ttsl_authoring.md) is the reference for users.
+Implementation notes on the gaps:
 
-- scalar and vector arithmetic (`+`, `-`, `*`, `/`)
-- comparisons (`>`, `>=`, `<`, `<=`)
-- conditionals (`if` / `else`)
-- returns (must be a 3-tuple `(vec4, vec4, int)`; see example above)
-- vector constructors (`vec2`, `vec3`, `vec4`, including `glm.vec*`)
-- unary `-` on numeric / vector types
-- math calls: bare `sin`, `abs`; `glm.sin` (SSA `sin` / `abs`). Bare `cos` / `glm.cos` fail at IR emit today (`opcode_for_uniop` only maps `sin`, `abs`, `floor`, `ceil`, `fract`, `normalize`). Cranelift can lower an SSA `cos` op if one is emitted.
-- vector component reads (`.x`, `.y`, `.z`, `.w`)
+- `cos` fails at IR emit: `opcode_for_uniop` has no mapping for it, although
+  Cranelift can lower an SSA `cos`.
+- `glm.mix` can be lowered to `MIX_*` by `compile_glm_tool_call`, but `type_of`
+  does not handle the `mix` attribute.
+- `while` crashes in `compile_while`, which reads `Temp.index` (no such attribute).
+- `int` comparisons pass the Python front-end but fail Cranelift verification.
+- Assigning to a component (`v.x = ...`) is accepted but has no effect.
 
-`compile_glm_tool_call` can lower `glm.mix` to `MIX_*`, but `glm.mix(...)` does not type-check yet because `type_of` does not handle the `mix` attribute path—use other expressions until that is fixed.
-
-When unsupported syntax is encountered, the compiler raises `CompileError` or `NotImplementedError`.
+When unsupported syntax is encountered, the compiler usually raises `CompileError` or `NotImplementedError`; the [error guide](ttsl_errors.md) lists the exceptions.
 
 ## Middle-end: CFG and SSA
 

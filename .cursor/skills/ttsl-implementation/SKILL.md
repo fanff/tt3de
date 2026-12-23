@@ -33,7 +33,7 @@ These files are the contract; prefer them over memory or GLSL habits:
 | `globals_dict`, compile API, pipeline overview | [source/ttsl_compiler.md](../../../source/ttsl_compiler.md) |
 | Opcode numbers and operand types (generated dump) | [source/opcode_reference.md](../../../source/opcode_reference.md) |
 
-**Shipped vs Planned:** the primitives table in `source/ttsl.md` lists intent. Before using a function name, confirm it compiles (grep `tests/tt3de/ttsl/` or run `all_passes_compilation` on a minimal snippet). **Planned** or **Missing** rows are not safe to use in production shaders unless you are implementing them in the same change.
+**What compiles:** `source/ttsl_authoring.md` lists the supported syntax and functions, `source/ttsl_errors.md` explains failures. Names in `source/ttsl_roadmap.md` do not work—do not use them unless you are implementing them in the same change. Update these pages when language support changes.
 
 ## Scope and boundaries
 
@@ -89,7 +89,7 @@ When texels can be transparent, **mask in the shader**—return black (or your c
 
 Use this when writing shaders today. If something fails with `CompileError` or `NotImplementedError`, check **Pitfalls** before “fixing” the compiler.
 
-**Statements:** annotated assignment (`x: float = ...`), plain assignment, `if` / `else`, `while`, `return` (triple only).
+**Statements:** annotated assignment (`x: float = ...`), plain assignment, `if` / `elif` / `else`, `return` (triple only). Loops do not compile: unroll them from Python.
 
 **Operators:** `+ - * /` on scalars and vectors; comparisons `> >= < <=`; boolean `and` / `or` (operands must be `bool`—use comparisons, not `if x:` on floats).
 
@@ -99,13 +99,12 @@ Use this when writing shaders today. If something fails with `CompileError` or `
 |----------|--------|
 | Unary math | `sin`, `abs`, `floor`, `ceil`, `fract`, `normalize` |
 | Binary / n-ary | `mod`, `dot`, `length`, `max`, `clamp` (3 args) |
-| GLM tools | **`glm.mix(a, b, t)`** — `vec2/3/4` × same × `float` `t`; bare `mix(...)` is **not** wired |
 | Texture | `tt_texture` |
 | Lights | `tt_lightCount`, `tt_lightType`, `tt_lightColor`, `tt_lightDirection`, `tt_lightPosition`, `tt_lightAttenuation` |
 | Constructors | `vec2`, `vec3`, `vec4`, `glm.vec2`, `glm.vec3`, `glm.vec4` |
 | Swizzles | `.x`, `.y`, `.z`, `.w` on vectors |
 
-**Not supported (do not use in shaders):** `for`, `try`, classes, nested `def`, arbitrary Python calls, `min` (not shipped), `sign`, `pow`, `smoothstep`, most of the **Planned** table in `source/ttsl.md`.
+**Not supported (do not use in shaders):** `for`, `while`, `try`, classes, nested `def`, arbitrary Python calls, `min` (not shipped), `sign`, `pow`, `mix`, `smoothstep`, anything in `source/ttsl_roadmap.md`.
 
 ### Pitfalls (common author mistakes)
 
@@ -113,9 +112,12 @@ Use this when writing shaders today. If something fails with `CompileError` or `
 |-------------|----------|
 | `cos` / `tan` | Parsed on some paths; `opcode_for_uniop` only maps `sin`/`abs`/… — Cranelift can lower SSA `cos` if emitted |
 | `min` | **Not shipped** — use `max` on negated values or compare via `if` |
-| `mix(a,b,t)` without `glm.` | **Not wired** — use **`glm.mix`** |
+| `mix(a, b, t)` / `glm.mix(a, b, t)` | **Neither compiles** — use `a + (b - a) * t` |
+| `while` | Crashes the compiler (`'Temp' object has no attribute 'index'`) |
+| Local `int` / `bool`, `int` comparisons | Fail in the compiler or in the JIT — use `float` |
+| `v.x = 1.0` | Compiles but does nothing — rebuild the vector |
 | `tt_texelFetch` | **Not end-to-end** |
-| Name in `ttsl.md` **Planned** | Verify compile + test before relying on it |
+| Name in `ttsl_roadmap.md` | Does not work yet |
 | `globals_dict` with `tt_FragCoord` | Wrong layer—per-cell builtins are implicit |
 | Expect alpha compositing after return | **Must** zero/mask colors in shader |
 | New op only in Python ISA | Cranelift will fail at compile (`UnsupportedIr`) until `ir_lower.rs` / `libcalls.rs` handle it |
