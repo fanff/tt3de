@@ -7,6 +7,10 @@ toward its mean color with distance (it has no mipmaps, so far walls would
 otherwise turn into noise) and fades to haze. A sphere around the camera draws
 the sky with the same haze color at the horizon.
 
+Press ``m`` to switch between "double" rendering (half block, two colors per
+cell) and "simple" rendering (full block, one color per cell). Both versions of
+every material are built at start; the switch only changes material ids.
+
 Run:
     uv run python demos/3d/dust.py
 """
@@ -14,12 +18,12 @@ Run:
 import math
 import os
 from pathlib import Path
-from textwrap import dedent
 from time import time
 
 import png
 from pyglm import glm
 
+from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import (
     Header,
@@ -31,7 +35,7 @@ from tt3de.prefab3d import Prefab3D
 from tt3de.textual_widget import TT3DFpsView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
-from tt3de.ttsl.compiler import all_passes_compilation
+from tt3de.ttsl.compiler import GLOBAL_VAR_TT_RESOLUTION, all_passes_compilation
 
 _DEMO_DIR = Path(__file__).resolve().parent
 _DUST_URL = (
@@ -55,59 +59,109 @@ HAZE_COLOR = glm.vec3(12.5, 11.5, 9.5) / 16.0
 ZENITH_COLOR = glm.vec3(0.24, 0.47, 0.78)
 SUN_GLOW_COLOR = glm.vec3(1.0, 0.86, 0.60)
 
-SURFACE_SRC = dedent(
+# "double" rendering draws each cell with the half block: the shader returns one
+# color for the upper half and one for the lower half, which doubles the vertical
+# resolution. "simple" rendering computes one color per cell (full block).
+GLYPH_DOUBLE = "▀"
+GLYPH_SIMPLE = "█"
+
+_SURFACE_HEAD = """
+    n: vec3 = -normalize(tt_Normal)
+    sun: float = max(dot(n, tt_lightDirection(1)), 0.0)
+    sky: float = dot(n, tt_lightDirection(2)) * 0.5 + 0.5
+    bounce: float = max(dot(n, tt_lightDirection(3)), 0.0)
+    light: vec3 = tt_lightColor(0) + tt_lightColor(1) * sun + tt_lightColor(2) * sky + tt_lightColor(3) * bounce
+    d: float = length(tt_ViewPos)
+    # far texels are smaller than a cell: blend toward the mean color
+    blur: float = clamp(d / 70.0, 0.0, 0.85)
+    fog: float = clamp((d - 15.0) / 190.0, 0.0, 0.7)
+    lo: vec3 = vec3(0.0, 0.0, 0.0)
+    hi: vec3 = vec3(1.0, 1.0, 1.0)
+"""
+
+# Shades one texture sample; "@" is the sample name and "#" its UV input.
+_SURFACE_SAMPLE = """
+    t@: vec4 = tt_texture(u_TextureIndex, #)
+    @: vec3 = vec3(t@.x, t@.y, t@.z)
+    @ = @ + (u_mean - @) * blur
+    @ = vec3(@.x * light.x, @.y * light.y, @.z * light.z)
+    @ = clamp(@ + (u_haze - @) * fog, lo, hi)
+"""
+
+
+def _surface_sample(name: str, uv: str) -> str:
+    return _SURFACE_SAMPLE.replace("@", name).replace("#", uv)
+
+
+SURFACE_DOUBLE_SRC = (
     """
-    def dust_surface(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:
-        top: vec4 = tt_texture(u_TextureIndex, tt_TexCoord0)
-        bot: vec4 = tt_texture(u_TextureIndex, tt_TexCoord1)
-        n: vec3 = -normalize(tt_Normal)
-        sun: float = max(dot(n, tt_lightDirection(1)), 0.0)
-        sky: float = dot(n, tt_lightDirection(2)) * 0.5 + 0.5
-        bounce: float = max(dot(n, tt_lightDirection(3)), 0.0)
-        light: vec3 = tt_lightColor(0) + tt_lightColor(1) * sun + tt_lightColor(2) * sky + tt_lightColor(3) * bounce
-        d: float = length(tt_ViewPos)
-        # far texels are smaller than a cell: blend toward the mean color
-        blur: float = clamp(d / 70.0, 0.0, 0.85)
-        fog: float = clamp((d - 15.0) / 190.0, 0.0, 0.7)
-        a: vec3 = vec3(top.x, top.y, top.z)
-        b: vec3 = vec3(bot.x, bot.y, bot.z)
-        a = a + (u_mean - a) * blur
-        b = b + (u_mean - b) * blur
-        a = vec3(a.x * light.x, a.y * light.y, a.z * light.z)
-        b = vec3(b.x * light.x, b.y * light.y, b.z * light.z)
-        a = a + (u_haze - a) * fog
-        b = b + (u_haze - b) * fog
-        lo: vec3 = vec3(0.0, 0.0, 0.0)
-        hi: vec3 = vec3(1.0, 1.0, 1.0)
-        a = clamp(a, lo, hi)
-        b = clamp(b, lo, hi)
-        return (vec4(a.x, a.y, a.z, 1.0), vec4(b.x, b.y, b.z, 1.0), 0)
-    """
+def dust_surface(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:"""
+    + _SURFACE_HEAD
+    + _surface_sample("a", "tt_TexCoord0")
+    + _surface_sample("b", "tt_TexCoord1")
+    + """
+    return (vec4(a.x, a.y, a.z, 1.0), vec4(b.x, b.y, b.z, 1.0), 0)
+"""
 )
 
-SKY_SRC = dedent(
+SURFACE_SIMPLE_SRC = (
     """
-    def dust_sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
-        ray: vec3 = normalize(tt_ViewPos)
-        up: float = clamp(dot(ray, tt_lightDirection(2)) * 2.2, 0.0, 1.0)
-        c: vec3 = u_haze + (u_zenith - u_haze) * up
-        g: float = max(dot(ray, tt_lightDirection(1)), 0.0)
-        g = g * g
-        g = g * g
-        g = g * g
-        c = c + u_glow * (g * g * 0.55)
-        # the terminal output keeps 4 bits per channel: dither the gradient over
-        # a 2x2 pattern (cell column parity, upper / lower half of the cell)
-        px: float = mod(tt_FragCoord.x, 2.0)
-        da: float = (px * 0.75 - 0.375) / 16.0
-        db: float = (0.125 - px * 0.25) / 16.0
-        lo: vec3 = vec3(0.0, 0.0, 0.0)
-        hi: vec3 = vec3(1.0, 1.0, 1.0)
-        a: vec3 = clamp(c + vec3(da, da, da), lo, hi)
-        b: vec3 = clamp(c + vec3(db, db, db), lo, hi)
-        return (vec4(a.x, a.y, a.z, 1.0), vec4(b.x, b.y, b.z, 1.0), 0)
-    """
+def dust_surface(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:"""
+    + _SURFACE_HEAD
+    + _surface_sample("a", "tt_TexCoord0")
+    + """
+    c: vec4 = vec4(a.x, a.y, a.z, 1.0)
+    return (c, c, 0)
+"""
 )
+
+# The terminal output keeps 4 bits per channel, so the sky gradient is dithered
+# by at most one color step: over the columns and the two halves of a cell in
+# double rendering, over a checkerboard of cells in simple rendering.
+_SKY_HEAD = """
+def dust_sky(tt_FragPos: vec2) -> tuple[vec4, vec4, int]:
+    # column and row of the cell (the engine does not fill tt_FragCoord)
+    col: float = floor((tt_FragPos.x * 0.5 + 0.5) * tt_Resolution.x)
+    row: float = floor((tt_FragPos.y * 0.5 + 0.5) * tt_Resolution.y)
+    ray: vec3 = normalize(tt_ViewPos)
+    up: float = clamp(dot(ray, tt_lightDirection(2)) * 2.2, 0.0, 1.0)
+    c: vec3 = u_haze + (u_zenith - u_haze) * up
+    g: float = max(dot(ray, tt_lightDirection(1)), 0.0)
+    g = g * g
+    g = g * g
+    g = g * g
+    c = c + u_glow * (g * g * 0.55)
+    lo: vec3 = vec3(0.0, 0.0, 0.0)
+    hi: vec3 = vec3(1.0, 1.0, 1.0)
+"""
+
+SKY_DOUBLE_SRC = (
+    _SKY_HEAD
+    + """
+    px: float = mod(col, 2.0)
+    da: float = (px * 0.75 - 0.375) / 16.0
+    db: float = (0.125 - px * 0.25) / 16.0
+    a: vec3 = clamp(c + vec3(da, da, da), lo, hi)
+    b: vec3 = clamp(c + vec3(db, db, db), lo, hi)
+    return (vec4(a.x, a.y, a.z, 1.0), vec4(b.x, b.y, b.z, 1.0), 0)
+"""
+)
+
+SKY_SIMPLE_SRC = (
+    _SKY_HEAD
+    + """
+    px: float = mod(col + row, 2.0)
+    da: float = (px * 0.5 - 0.25) / 16.0
+    a: vec3 = clamp(c + vec3(da, da, da), lo, hi)
+    rgb: vec4 = vec4(a.x, a.y, a.z, 1.0)
+    return (rgb, rgb, 0)
+"""
+)
+
+
+def rendering_label(double: bool) -> str:
+    name = "double (half block)" if double else "simple (full block)"
+    return f"rendering: {name} - m to switch"
 
 
 def mean_texture_color(png_path: str) -> glm.vec3:
@@ -167,6 +221,9 @@ def ensure_dust_assets() -> Path:
 
 
 class GLMTester(TT3DFpsView):
+    # Rendering used at start; press "m" to switch while the demo runs.
+    DOUBLE_RENDERING = True
+
     def __init__(self):
         super().__init__(
             vertex_buffer_size=4096 * 20,
@@ -176,6 +233,50 @@ class GLMTester(TT3DFpsView):
             primitive_buffer_size=4096 * 20,
             use_left_hand_perspective=False,
         )
+
+    def add_shader_pair(self, simple_src, double_src, entry, variants):
+        """Add the simple and the double version of one shader.
+
+        ``variants`` is a list of uniform dictionaries; each one gives a
+        ``(simple_id, double_id)`` pair of material ids. Each source is compiled
+        once and shared by all its variants.
+        """
+        types = {name: type(value) for name, value in variants[0].items()}
+        types[GLOBAL_VAR_TT_RESOLUTION] = glm.vec2
+        ids = []
+        for src, glyph in ((simple_src, GLYPH_SIMPLE), (double_src, GLYPH_DOUBLE)):
+            bytecode, reg_template = all_passes_compilation(src, entry, types)
+            ids.append([])
+            for uniforms in variants:
+                regs = reg_template.fork()
+                for name, value in uniforms.items():
+                    regs.set_variable(name, value)
+                ids[-1].append(
+                    self.rc.material_buffer.add_shader(
+                        materials.ShaderPy(
+                            bytecode,
+                            default_glyph=find_glyph_indices_py(glyph),
+                            register_seed=regs.get_register_list(),
+                            ssa_json=regs.ssa_json(),
+                            resolution_v2_reg=regs.var_name_to_registers[
+                                GLOBAL_VAR_TT_RESOLUTION
+                            ][1],
+                        )
+                    )
+                )
+        return list(zip(*ids))
+
+    def set_double_rendering(self, double: bool) -> None:
+        """Switch every mesh between its simple and its double material."""
+        self.double_rendering = double
+        for node, simple_id, double_id in self.switchable:
+            node.set_material_id(double_id if double else simple_id)
+
+    async def on_event(self, event: events.Event):
+        if isinstance(event, events.Key) and event.key == "m":
+            self.set_double_rendering(not self.double_rendering)
+            self.app.sub_title = rendering_label(self.double_rendering)
+        await super().on_event(event)
 
     def initialize(self):
         self.camera.set_projectioninfo(dist_min=CAM_NEAR, dist_max=CAM_FAR)
@@ -204,34 +305,36 @@ class GLMTester(TT3DFpsView):
 
         polys = load_obj(obj_file, self.rc.texture_buffer, self.rc.material_buffer)
 
-        # one shader instance per level texture, replacing the unlit materials
-        # created by the loader
-        bytecode, reg_template = all_passes_compilation(
-            SURFACE_SRC,
-            "dust_surface",
-            {"u_TextureIndex": int, "u_mean": glm.vec3, "u_haze": glm.vec3},
-        )
-        half_block = find_glyph_indices_py("▀")
+        # one simple and one double shader material per level texture, replacing
+        # the unlit materials created by the loader
         texture_dir = os.path.dirname(obj_file)
-        for obj_material in polys.materials:
-            reg_settings = reg_template.fork()
-            reg_settings.set_variable("u_TextureIndex", obj_material.texture_index)
-            reg_settings.set_variable(
-                "u_mean",
-                mean_texture_color(os.path.join(texture_dir, obj_material.texture)),
-            )
-            reg_settings.set_variable("u_haze", HAZE_COLOR)
-            obj_material.material_index = self.rc.material_buffer.add_shader(
-                materials.ShaderPy(
-                    bytecode,
-                    default_glyph=half_block,
-                    register_seed=reg_settings.get_register_list(),
-                    ssa_json=reg_settings.ssa_json(),
-                )
-            )
+        surface_ids = self.add_shader_pair(
+            SURFACE_SIMPLE_SRC,
+            SURFACE_DOUBLE_SRC,
+            "dust_surface",
+            [
+                {
+                    "u_TextureIndex": obj_material.texture_index,
+                    "u_mean": mean_texture_color(
+                        os.path.join(texture_dir, obj_material.texture)
+                    ),
+                    "u_haze": HAZE_COLOR,
+                }
+                for obj_material in polys.materials
+            ],
+        )
+        # (node, simple material id, double material id) for every mesh
+        self.switchable = []
+        ids_by_double = {}
+        for obj_material, (simple_id, double_id) in zip(polys.materials, surface_ids):
+            obj_material.material_index = double_id
+            ids_by_double[double_id] = simple_id
 
         for poly in polys.all_polygons(True):
             self.root3Dnode.add_child(poly)
+            self.switchable.append(
+                (poly, ids_by_double[poly.material_id], poly.material_id)
+            )
 
         self.root3Dnode.local_transform = glm.rotate(
             math.radians(90), glm.vec3(-1, 0, 0)
@@ -240,31 +343,39 @@ class GLMTester(TT3DFpsView):
         self.rc.append_root(self.root3Dnode)
 
         # sky: a sphere seen from the inside, kept centered on the camera
-        sky_bytecode, sky_reg = all_passes_compilation(
-            SKY_SRC,
+        ((sky_simple_id, sky_double_id),) = self.add_shader_pair(
+            SKY_SIMPLE_SRC,
+            SKY_DOUBLE_SRC,
             "dust_sky",
-            {"u_haze": glm.vec3, "u_zenith": glm.vec3, "u_glow": glm.vec3},
+            [
+                {
+                    "u_haze": HAZE_COLOR,
+                    "u_zenith": ZENITH_COLOR,
+                    "u_glow": SUN_GLOW_COLOR,
+                }
+            ],
         )
-        sky_reg.set_variable("u_haze", HAZE_COLOR)
-        sky_reg.set_variable("u_zenith", ZENITH_COLOR)
-        sky_reg.set_variable("u_glow", SUN_GLOW_COLOR)
         self.sky = Prefab3D.latlong_uv_sphere(SKY_RADIUS, stacks=18, slices=36)
-        self.sky.material_id = self.rc.material_buffer.add_shader(
-            materials.ShaderPy(
-                sky_bytecode,
-                default_glyph=half_block,
-                register_seed=sky_reg.get_register_list(),
-                ssa_json=sky_reg.ssa_json(),
-            )
-        )
+        self.sky.material_id = sky_double_id
         self.sky.flipped_normals = True
         self.rc.append_root(self.sky)
+        self.switchable.append((self.sky, sky_simple_id, sky_double_id))
+        self.sky_material_ids = (sky_simple_id, sky_double_id)
+
+        self.set_double_rendering(self.DOUBLE_RENDERING)
 
         # setup a time reference, to avoid trigonometry issues
         self.reftime = time()
 
     def update_step(self, delta_time: float):
         self.sky.set_local_transform(glm.translate(self.camera.position_vector()))
+
+    def before_render_step(self):
+        # the sky dither needs the size of the view, which changes on resize
+        for mat_id in self.sky_material_ids:
+            self.rc.material_buffer.set_shader_resolution(
+                mat_id, float(self.rc.width), float(self.rc.height)
+            )
 
 
 class Content(Static):
@@ -295,6 +406,9 @@ class Demo3dView(App):
     def compose(self) -> ComposeResult:
         yield Header()
         yield Content()
+
+    def on_mount(self) -> None:
+        self.sub_title = rendering_label(GLMTester.DOUBLE_RENDERING)
 
 
 if __name__ == "__main__":

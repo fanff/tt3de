@@ -32,7 +32,7 @@ a scene that already exists.
 | `3d/polygon_visualizer.py` | Square, circle and axis gizmos | `Prefab3D.unitary_square`, `unitary_circle`, `gizmo_lines` | none |
 | `3d/some_models.py` | Textured cubes and a car model | `fast_load`, texture materials, `on_event` | `models/` |
 | `3d/city_01.py`, `3d/city_02.py` | A rotating town model you can walk through | `fast_load`, `TT3DFpsView` | `models/cities/` |
-| `3d/dust.py` | A large game level you can walk through, with sun, haze and sky | `load_obj`, `TT3DFpsView`, large buffers, one TTSL shader per texture, `LightBuffer`, sky sphere | downloaded on first run |
+| `3d/dust.py` | A large game level you can walk through, with sun, haze and sky; `m` switches between full block and half block | `load_obj`, `TT3DFpsView`, large buffers, one TTSL shader for many textures, `LightBuffer`, sky sphere, `set_material_id`, `tt_FragPos` / `tt_Resolution` dither | downloaded on first run |
 | `3d/ttsl_texture_cube.py` | A textured rotating cube | TTSL, `tt_texture` | `models/test_screen32.bmp` |
 | `3d/ttsl_texture_half_block_cube.py` | The same cube with twice the vertical detail | TTSL, `tt_TexCoord1`, `▀` half block | `models/test_screen32.bmp` |
 | `3d/ttsl_texture_cube_modes.py` | Full block vs half block, nearest vs bilinear | TTSL, texture filter modes | `models/test_screen32.bmp` |
@@ -60,10 +60,11 @@ a scene that already exists.
 | A first TTSL shader | `2d/ttsl_square.py` |
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py` |
-| Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
+| Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py`, `3d/dust.py` (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `3d/ttsl_fog_glyph_shadows.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |
 | Loading a model file | `3d/some_models.py`, `3d/city_01.py` |
+| Lighting a loaded, textured model | `3d/dust.py` |
 | Keyboard and mouse | `2d/mouse_pointer.py`, `3d/city_01.py` |
 | A complete procedural scene | `3d/lantern_lake.py`, `3d/ringed_planet.py`, `3d/ttsl_planet.py`, `3d/neon_drive.py` |
 | A prefab reshaped into another mesh | `3d/neon_drive.py` (cube to pyramid), `3d/lantern_lake.py` |
