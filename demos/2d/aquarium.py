@@ -373,7 +373,7 @@ class Aquarium(TT3DViewStandAlone):
         for frames in SPECIES:
             drawings = [*frames, *(turn(frame) for frame in frames)]
             slots = [drawing_texels(d, SLOT_W, SLOT_H) for d in drawings]
-            atlas += [sum(parts, []) for parts in zip(*slots)]
+            atlas += [[t for row in rows for t in row] for rows in zip(*slots)]
         mat = self.add_shader(
             TANK_SRC,
             "tank",
