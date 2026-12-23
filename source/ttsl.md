@@ -97,11 +97,12 @@ renderer: trails, fog of war, cellular automata, with no Python per cell.
 - There is nothing to call from Python. The finished frame is set aside by `RustRenderContext.clear_canvas()`, which the widgets call before each render. This happens only when a material reads it; two buffers are swapped, so no cell is copied.
 
 **Precision.** The canvas stores each channel on 8 bits. A returned value `x` is stored
-as `floor(x * 256)`, at most 255, and a stored byte `b` is read as `b / 255`. So:
+as `floor(x * 256)`, at most 255, and a stored byte `b` is read as `b / 256`. So:
 
 - returning a color that was read keeps it exactly;
 - adding `1.0 / 256.0` adds exactly one step, up to 255;
-- multiplying by a factor below `0.996` always fades to 0. Closer to 1, the value can stay stuck.
+- multiplying by any factor below 1 fades to 0: each frame loses at least one step;
+- full white reads as `255 / 256` (about `0.996`), not `1.0`. Test `> 0.99`, not `== 1.0`.
 
 A trail behind a moving dot. The host moves `u_x`:
 

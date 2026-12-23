@@ -149,10 +149,29 @@ class Test_PreviousFrame(unittest.TestCase):
             view.set_uniform("u_x", float(x))
             view.frame()
         levels = view.channel("f_r")[2]
-        # 255 / 255 * 0.5 * 256 = 128, then 128 / 255 * 0.5 * 256 = 64.2, then 32.1
-        self.assertEqual(levels[:5], [32, 64, 128, 255, 0])
+        # a byte b is read as b / 256: 255 * 0.5 = 127.5 -> 127, then 63, then 31
+        self.assertEqual(levels[:5], [31, 63, 127, 255, 0])
         view.set_uniform("u_x", -10.0)
         view.frame(10)
+        self.assertEqual(view.channel("f_r"), [[0] * WIDTH] * HEIGHT)
+
+    def test_a_fade_factor_close_to_one_still_reaches_zero(self):
+        src = """
+        def fade(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:
+            level: float = tt_previousFrontAt(tt_FragCoord).x * 0.999
+            if u_on > 0.5:
+                level = 1.0
+            c: vec4 = vec4(level, level, level, 1.0)
+            return (c, c, 1)
+        """
+        view = FullView(src, "fade", {"u_on": float})
+        view.set_uniform("u_on", 1.0)
+        view.frame()
+        self.assertEqual(view.cell(0, 0)["f_r"], 255)
+        view.set_uniform("u_on", 0.0)
+        view.frame()
+        self.assertEqual(view.cell(0, 0)["f_r"], 254)  # one step lost per frame
+        view.frame(254)
         self.assertEqual(view.channel("f_r"), [[0] * WIDTH] * HEIGHT)
 
     def test_glyphs_move_one_cell_to_the_right(self):

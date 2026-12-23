@@ -87,38 +87,6 @@ vectors.
 | A uniform does not change while the scene runs | `set_variable` only gives the starting value. Call `material_buffer.set_shader_uniform(material_id, name, value)` |
 | `KeyError: ... no uniform named ...` | The name is not read by the shader, or is missing from `globals_dict`. `shader_uniforms(material_id)` lists the names |
 | The shader also covers the empty background | Material `0` is used for empty cells: add a static material first |
-| Part of a surface is black | An `if` test written with `or`: see [Known issues](#known-issues) |
-
-(known-issues)=
-## Known issues
-
-These are bugs of the compiler, not rules of the language. They are listed here
-so that you do not lose time on them.
-
-### `or` in an `if` test gives black
-
-```python
-rgb: vec3 = base
-if edge < 0.03 or stripe < 0.1:
-    rgb = u_neon
-```
-
-When one of the tests is true the result is right. When **both are false**,
-every variable assigned inside the `if` reads as zero after it, instead of
-keeping its earlier value: here `rgb` is black, not `base`. Adding an `else`
-does not help. There is no error message.
-
-Write one `if` per test:
-
-```python
-rgb: vec3 = base
-if edge < 0.03:
-    rgb = u_neon
-if stripe < 0.1:
-    rgb = u_neon
-```
-
-`and` is not affected.
 
 (debugging)=
 ## Debugging a shader that draws the wrong thing
@@ -144,8 +112,7 @@ what you expect. The mistake is between the last good value and the first bad
 one.
 
 If every input looks right and the final color is still wrong, the cause is
-often the control flow: check the [known issues](#known-issues) and the table
-above.
+often the control flow: check the table above.
 
 ### Look at the picture without a terminal
 
