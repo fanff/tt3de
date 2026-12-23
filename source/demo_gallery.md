@@ -43,6 +43,7 @@ a scene that already exists.
 | `2d/tide_tank.py` | A tank of water you throw stones into: the waves bounce off the walls and carry a paper boat, and the surface moves in eighths of a cell; `w` wind, `t` tide, `b` compares with full blocks | TTSL, partial block glyphs computed with `int` arithmetic, front and back colors in one cell, heights written in a one-row texture each frame with `update_texture`, a bottom bent by the slope of the water, text and meters drawn over the picture with `draw_text`, `on_event` (keys, click, drag) | none |
 | `2d/orrery.py` | A clockwork solar system drawn with quadrant blocks, four dots per cell, with a divider to drag that shows the one-dot version; a click follows a planet from close by, `[` and `]` change the speed of the clock | TTSL, four samples per cell turned into two colors, a mask and a glyph read with `tt_texel`, `for` over uniform arrays (`vec4`, `vec3`), lit side and trails worked out in the shader, names drawn with `draw_text`, `on_event` (drag, scroll, click, keys) | none |
 | `2d/contour_island.py` | The survey map of an island, in contour lines made of box-drawing characters: raise hills and dig bays with the mouse, bring the tide in with `t`; a walker goes round on a path of constant height | TTSL, four corner heights per cell turned into a line glyph (marching squares) read with `tt_texel`, `for` over uniform arrays, slope shading, the same ground computed in Python for the summits and the walker, labels with `draw_text`, `on_event` (mouse held, scroll, keys) | none |
+| `2d/wildfire.py` | A forest that burns and grows back: light fires, cut firebreaks, plant trees, turn the wind, call lightning with `l`; the characters on the screen are the only memory of the world | TTSL cellular automaton whose state is the glyph of the previous frame (`tt_previousGlyphAt`), light that spreads and fades in the previous back color (`tt_previousBackAt`), `for` over the eight neighbors, uniforms for wind, brush and lightning, trees counted from the canvas with `get_canvas_cell`, a graph with `draw_text`, `on_event` (buttons, scroll, keys) | none |
 
 ## 3D
 
@@ -98,6 +99,7 @@ a scene that already exists.
 | Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
 | Shadows computed in a shader, a map in a texture | `2d/dungeon_torch.py` |
 | Data computed in Python for each frame, read by a shader | `2d/tide_tank.py` (a texture), `2d/wind_map.py` (a uniform array) |
+| State kept in the previous frame | `2d/wildfire.py` (glyphs and colors) |
 | Drawings or text stored in a texture | `2d/aquarium.py`, `2d/glyph_rain.py` |
 | Lines with a shader | `2d/spirograph.py` |
 | The 2D camera (position, zoom, scale modes) | `2d/dune_caravan.py` |
