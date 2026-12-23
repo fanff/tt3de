@@ -9,6 +9,12 @@ uv run python demos/all.py
 
 Run from the repository root: demos that load files look for `models/` there.
 
+The 3D demos that draw two colors per cell (`▀`, *double* rendering) carry a
+switch at the bottom left: click it or press `m` to compare with *single*
+rendering (`█`, one color per cell). It shows the time a frame takes in each
+mode. A new demo gets it by deriving from `DualRenderingView`; `3d/neon_drive.py`
+is the example to copy, and `3d/ttsl_texture_cube_modes.py` has its own buttons.
+
 When you add a demo, add a row here. Look at this page first, to avoid writing
 a scene that already exists.
 
@@ -33,7 +39,7 @@ a scene that already exists.
 | `3d/polygon_visualizer.py` | Square, circle and axis gizmos | `Prefab3D.unitary_square`, `unitary_circle`, `gizmo_lines` | none |
 | `3d/some_models.py` | Textured cubes and a car model | `fast_load`, texture materials, `on_event` | `models/` |
 | `3d/city_01.py`, `3d/city_02.py` | A rotating town model you can walk through | `fast_load`, `TT3DFpsView` | `models/cities/` |
-| `3d/dust.py` | A large game level you can walk through, with sun, haze and sky; `m` switches between full block and half block | `load_obj`, `TT3DFpsView`, large buffers, one TTSL shader for many textures, `LightBuffer`, sky sphere, `set_material_id`, `tt_FragPos` / `tt_Resolution` dither | downloaded on first run |
+| `3d/dust.py` | A large game level you can walk through, with sun, haze and sky | `load_obj`, `TT3DFpsView`, large buffers, one TTSL shader for many textures, `LightBuffer`, sky sphere, `set_material_id`, `tt_FragPos` / `tt_Resolution` dither | downloaded on first run |
 | `3d/ttsl_texture_cube.py` | A textured rotating cube | TTSL, `tt_texture` | `models/test_screen32.bmp` |
 | `3d/ttsl_texture_half_block_cube.py` | The same cube with twice the vertical detail | TTSL, `tt_TexCoord1`, `▀` half block | `models/test_screen32.bmp` |
 | `3d/ttsl_texture_cube_modes.py` | Full block vs half block, nearest vs bilinear | TTSL, texture filter modes | `models/test_screen32.bmp` |
@@ -64,7 +70,8 @@ a scene that already exists.
 | A first TTSL shader | `2d/ttsl_square.py` |
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
-| Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py`, `3d/dust.py` (switch with `m`) |
+| Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
+| Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py` |
 | A complete 2D scene | `2d/fireworks.py` |
 | Transparency | `2d/bouncing_clock.py`, `3d/ringed_planet.py` |

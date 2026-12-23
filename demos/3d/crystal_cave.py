@@ -15,6 +15,9 @@ Two TTSL shaders at two samples per cell (``▀``): ``rock`` (hashed stone with
 glinting flecks) and ``crystal`` (hexagonal spikes made from
 ``Prefab3D.unitary_circle``, with a specular highlight and an inner glow).
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/crystal_cave.py
 """
@@ -27,7 +30,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Header
 
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DPoint
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
@@ -39,15 +42,25 @@ LIGHTS = 1 + len(EMBERS)  # slot 0 is the wisp
 HALF_W, WALL_Z = 11.0, 9.0  # the floor spans x in [-HALF_W, HALF_W], up to the wall
 OVERLAY = ("alpha_blend", "replace_from_shader")  # blend mode, glyph policy
 IDLE = 4.0  # seconds without mouse before the wisp wanders by itself
-OUT = "    return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)\n"
 
 
-def unroll(body: str, count: int = 2) -> str:
-    """Repeat shader lines ``count`` times, replacing ``@`` with the index.
-
-    The default 2 shades the upper then the lower half of the cell.
-    """
+def unroll(body: str, count: int) -> str:
+    """Repeat shader lines ``count`` times, replacing ``@`` with the index."""
     return "".join(body.replace("@", str(i)) for i in range(count))
+
+
+def shader_source(src: tuple[str, str], samples: int) -> str:
+    """TTSL source of a ``(head, body)`` shader taking 1 or 2 samples per cell.
+
+    The head runs once per cell and the body once per sample: 0 is the upper half
+    of the cell, 1 the lower. With one sample, both colors of the cell are the same.
+    """
+    head, body = src
+    a, b = "rgb0", f"rgb{samples - 1}"
+    return (
+        f"{head}{unroll(body, samples)}    return (vec4({a}.x, {a}.y, {a}.z, 1.0),"
+        f" vec4({b}.x, {b}.y, {b}.z, 1.0), 0)\n"
+    )
 
 
 ROCK_SRC = (
@@ -62,17 +75,14 @@ def rock(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     lit = lit + tt_lightColor(@) * (max(dot(n, normalize(to@)), 0.0) / (1.0 + 0.3 * dot(to@, to@)))
 """,
         LIGHTS,
-    )
-    + unroll(
-        """
+    ),
+    """
     # Rough stone: one hashed grey per small tile; a few tiles are glinting flecks.
     h@: float = fract(sin(dot(floor(vec2(tt_TexCoord@.x * 88.0, tt_TexCoord@.y * 60.0)), vec2(12.9898, 78.233))) * 43758.547)
     rgb@: vec3 = lit * (0.7 + 0.3 * h@)
     if h@ > 0.97:
         rgb@ = rgb@ * (2.2 + 1.2 * sin(tt_Time * 3.0 + h@ * 900.0))
-"""
-    )
-    + OUT
+""",
 )
 
 CRYSTAL_SRC = (
@@ -97,20 +107,17 @@ def crystal(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     shine = shine + tt_lightColor(@) * (s@ * s@ * near@)
 """,
         LIGHTS,
-    )
-    + unroll(
-        """
+    ),
+    """
     # 0 at the tip of the spike, 1 at its foot: the glow breathes from the tip.
     r@: float = length(tt_TexCoord@ - vec2(0.5, 0.5)) * 2.0
     g@: float = (0.10 + 0.07 * sin(tt_Time * 1.3 + u_phase)) * (1.2 - r@)
     rgb@: vec3 = vec3(u_tint.x * (lit.x + g@), u_tint.y * (lit.y + g@), u_tint.z * (lit.z + g@)) + shine
-"""
-    )
-    + OUT
+""",
 )
 
 
-class CrystalCave(TT3DViewStandAlone):
+class CrystalCave(DualRenderingView):
     def initialize(self) -> None:
         self.camera.set_projectioninfo(
             fov_radians=glm.radians(70.0), dist_min=0.2, dist_max=100.0
@@ -177,7 +184,14 @@ class CrystalCave(TT3DViewStandAlone):
         )
         return self.rc.material_buffer.add_static_color(cell)
 
-    def add_shader(self, src: str, entry: str, **uniforms) -> int:
+    def add_shader(self, src: tuple[str, str], entry: str, **uniforms) -> int:
+        """Add the double and the single version of a shader; returns the double id."""
+        return self.add_rendering_pair(
+            self.add_version(shader_source(src, 2), entry, "▀", uniforms),
+            self.add_version(shader_source(src, 1), entry, "█", uniforms),
+        )
+
+    def add_version(self, src: str, entry: str, glyph: str, uniforms: dict) -> int:
         types = {name: type(value) for name, value in uniforms.items()}
         bytecode, regs = all_passes_compilation(
             src, entry, {GLOBAL_VAR_TT_TIME: float, **types}
@@ -186,7 +200,7 @@ class CrystalCave(TT3DViewStandAlone):
             regs.set_variable(name, value)
         shader = materials.ShaderPy(
             bytecode,
-            default_glyph=find_glyph_indices_py("▀"),
+            default_glyph=find_glyph_indices_py(glyph),
             time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),
