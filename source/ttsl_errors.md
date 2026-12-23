@@ -71,6 +71,8 @@ vectors.
 | `v.x = 1.0` has no effect | Not supported, and not reported. Rebuild the vector |
 | The animation is frozen | Pass `time_f32_reg` to `ShaderPy`, and call `material_buffer.set_shader_time(...)` every frame |
 | A uniform is always zero | `reg_settings.set_variable(...)` must be called before `get_register_list()` |
+| A uniform does not change while the scene runs | `set_variable` only gives the starting value. Call `material_buffer.set_shader_uniform(material_id, name, value)` |
+| `KeyError: ... no uniform named ...` | The name is not read by the shader, or is missing from `globals_dict`. `shader_uniforms(material_id)` lists the names |
 | The shader also covers the empty background | Material `0` is used for empty cells: add a static material first |
 | Part of a surface is black | An `if` test written with `or`: see [Known issues](#known-issues) |
 

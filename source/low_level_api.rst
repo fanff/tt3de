@@ -321,9 +321,10 @@ User-defined uniforms (any name other than the ``tt_*`` engine list) flow
 through the ``register_seed`` snapshot. ``demos/3d/ttsl_fog.py`` reuses one
 bytecode across three materials by cloning ``RegisterSettings``, calling
 ``set_variable("u_albedo", glm.vec3(...))`` on each clone, and reading
-``get_register_list()`` for the matching ``ShaderPy``. Re-add (or rebuild) the
-shader material when those values must change at runtime — there are no
-``set_shader_*`` helpers for custom uniform names.
+``get_register_list()`` for the matching ``ShaderPy``. To change one of them
+after ``add_shader``, call
+``material_buffer.set_shader_uniform(material_id, "u_albedo", glm.vec3(...))``:
+see *Changing a uniform at run time* in :doc:`high_level_api`.
 
 Debug helpers
 ^^^^^^^^^^^^^

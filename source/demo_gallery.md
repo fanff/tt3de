@@ -23,11 +23,11 @@ a scene that already exists.
 | `2d/concentric_waves.py` | Water ripples drawn with glyphs | TTSL, `tt_Time`, glyph chosen by the shader | none |
 | `2d/bouncing_clock.py` | A digital clock bouncing around the view | `RasterFont`, transparency | font sheet in `models/` |
 | `2d/mouse_pointer.py` | A sprite that follows the mouse | `RasterFont`, transparency, `on_event` | font sheet in `models/` |
-| `2d/clockwork.py` | Meshing gears, a pendulum and a dial that tells the time; the wheel changes the speed (past zero it runs backwards), a click stops it, `r` returns to real time | `TT2DPolygon` from generated vertices, node hierarchy, `rotation`, TTSL outlines from `tt_FragPos`, transparency, half block, `on_event` (mouse and keys) | none |
+| `2d/clockwork.py` | Meshing gears, a pendulum and a dial that tells the time; the wheel changes the speed (past zero it runs backwards), a click stops it, `r` returns to real time | `TT2DPolygon` from generated vertices, node hierarchy, `rotation`, TTSL outlines from `tt_FragPos`, `set_shader_uniform` at run time, transparency, half block, `on_event` (mouse and keys) | none |
 | `2d/lava_lamp.py` | Wax blobs rising, merging and splitting in a lava lamp; `space` changes the palette, `g` switches between color and glyphs | TTSL metaballs, `tt_Time`, `tt_Resolution`, half block, glyph chosen by the shader, `on_event` (keys), `set_material_id` | none |
 | `2d/murmuration.py` | A flock of glyph birds folding over a dusk sky: it follows the mouse, a click sends a hawk that splits it, the wheel changes the number of birds | `TT2DPoints` pool, `set_material_id` by heading, glyph points drawn over a shaded background (transparent pass), `on_event` (move, click, wheel), `delta_time` simulation with a neighbour grid, TTSL sky, `tt_Resolution`, half block | none |
 | `2d/spirograph.py` | A spirograph drawing rosettes with its wheels turning: left / right change the lobes, up / down the pen, `space` clears, the wheel zooms | `TT2DLines`, `segment_uv` as data for the shader (progress, half cell), TTSL on lines, transparency, buffers rebuilt at run time, 2D zoom, `on_event` (keys and scroll) | none |
-| `2d/dune_caravan.py` | A camel caravan crossing a layered desert you travel through: arrows or drag move, the wheel zooms, `m` changes the scale mode, `t` the time of day | 2D camera position, zoom and scale modes, parallax layers in one TTSL shader, `LightBuffer` as run-time uniforms, transparency, distance-field texture made in code, half block, `on_event` (mouse and keys) | none |
+| `2d/dune_caravan.py` | A camel caravan crossing a layered desert you travel through: arrows or drag move, the wheel zooms, `m` changes the scale mode, `t` the time of day | 2D camera position, zoom and scale modes, parallax layers in one TTSL shader, many uniforms set every frame with `set_shader_uniform`, transparency, distance-field texture made in code, half block, `on_event` (mouse and keys) | none |
 | `2d/fireworks.py` | Fireworks over a city skyline mirrored in the water, with a finale every 20 seconds | TTSL, `TT2DPoints` scaled by their transform, `TT2DLines` trails, `TT2DPolygon` discs, one material per firework with `tt_Time` as its age, glyph chosen by the shader, additive glow (transparent pass), half block, 7-bit color | none |
 
 ## 3D
@@ -68,6 +68,7 @@ a scene that already exists.
 | The least code that draws something | `2d/standalone.py`, `3d/triangle_test.py` |
 | A first TTSL shader | `2d/ttsl_square.py` |
 | One shader shared by several materials | `3d/ttsl_fog.py`, `3d/ttsl_planet.py` |
+| Uniforms changed while the scene runs | `2d/clockwork.py`, `2d/dune_caravan.py` |
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py`, `3d/dust.py` (switch with `m`) |
 | The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py` |

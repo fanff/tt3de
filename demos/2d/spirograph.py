@@ -214,8 +214,11 @@ class Spirograph(TT3DViewStandAlone):
     def rebuild(self) -> None:
         """Put the whole sheet in fresh buffers.
 
-        The engine can neither remove a node nor move a vertex once inserted, so
-        adding figures to the same buffers would fill them after a few keys.
+        Every line follows the cells, so a resize, a zoom step or a new figure changes
+        all of them: the scene is built again. Its size goes with the size of the view
+        and the zoom (from a few hundred to thousands of vertices), so the buffers are
+        made for it each time. To change a few nodes of a scene, remove them instead
+        (``node.remove()``): their place in the buffers is used again.
         """
         self.stale = False
         rc = self.rc

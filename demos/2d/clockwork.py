@@ -30,7 +30,6 @@ from textual.widgets import Header
 
 from tt3de.glm_camera import ViewportScaleMode
 from tt3de.points import Point2D, Point3D
-from tt3de.prefab3d import Prefab3D
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DNode, TT2DPolygon
@@ -111,6 +110,17 @@ def disc(sides: int = 25) -> tuple[list, list]:
     return points, fan + [(1, k, k + 1) for k in range(2, sides)]
 
 
+def square() -> tuple[list, list]:
+    """Square of half side 1 around the origin."""
+    corners = [
+        Point3D(-1, -1, 0),
+        Point3D(1, -1, 0),
+        Point3D(1, 1, 0),
+        Point3D(-1, 1, 0),
+    ]
+    return corners, [(0, 1, 2), (0, 2, 3)]
+
+
 def strip() -> tuple[list, list]:
     """Strip of half width 1 along +y, from the origin to 1."""
     corners = [Point3D(-1, 0, 0), Point3D(1, 0, 0), Point3D(1, 1, 0), Point3D(-1, 1, 0)]
@@ -118,12 +128,17 @@ def strip() -> tuple[list, list]:
 
 
 # --- Shaders ------------------------------------------------------------------
-# The engine can change only its own uniforms once a material exists, so they carry
-# the moving values here:
-#   tt_Resolution  half size of the view, in scene units
-#   tt_Near        a quarter of the height of a cell, in scene units
-#   tt_Time        angle of the part
-#   tt_Far         motion blur of the teeth, in teeth per frame
+# The values that move are uniforms, set with ``set_shader_uniform`` (see ``fit`` and
+# ``pose``). A shader declares only the ones it uses.
+MOVING = {
+    "u_view": glm.vec2(1.0),  # half size of the view, in scene units
+    "u_cell": 0.0,  # a quarter of the height of a cell, in scene units
+    "u_angle": 0.0,  # angle of the part
+    "u_blur": 0.0,  # motion blur of the teeth, in teeth per frame
+    "u_hour": 0.0,  # angle of each hand
+    "u_minute": 0.0,
+    "u_second": 0.0,
+}
 # ``@`` is the half of the cell: 0 is the upper one, 1 the lower one.
 
 
@@ -147,8 +162,8 @@ def share_constants(source: str) -> str:
 
 
 HEAD = """def shade(tt_FragPos: vec2) -> tuple[vec4, vec4, int]:
-    aa: float = tt_Near * 2.0
-    at: vec2 = vec2(tt_FragPos.x * tt_Resolution.x, tt_FragPos.y * tt_Resolution.y)
+    aa: float = u_cell * 2.0
+    at: vec2 = vec2(tt_FragPos.x * u_view.x, tt_FragPos.y * u_view.y)
 """
 OPAQUE = """
     return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)
@@ -168,7 +183,7 @@ def plate_source(hubs: list[glm.vec2]) -> str:
 """
     source += halves(
         """
-    s@: float = fract(dot(at SIDE vec2(0.0, tt_Near), vec2(2.2, 1.3)))
+    s@: float = fract(dot(at SIDE vec2(0.0, u_cell), vec2(2.2, 1.3)))
     rgb@: vec3 = vec3(RECESS) + vec3(0.10, 0.14, 0.19) * (lit * (0.45 + 0.8 * s@ * s@))
 """
     )
@@ -207,10 +222,10 @@ ALONE = "    rgb@: vec3 = m@\n"
 
 def gear_source(spokes: bool, see_through: bool) -> str:
     turned = """
-    ux: vec2 = vec2(sin(tt_Time + 1.5707963), sin(tt_Time))
+    ux: vec2 = vec2(sin(u_angle + 1.5707963), sin(u_angle))
     uy: vec2 = vec2(-ux.y, ux.x)
-    half: vec2 = vec2(0.0, tt_Near)
-    blur: float = aa + tt_Far * r / u_teeth
+    half: vec2 = vec2(0.0, u_cell)
+    blur: float = aa + u_blur * r / u_teeth
     # The teeth are darker than the body.
     worn: vec3 = metal * (0.72 + 0.28 * clamp((u_root - r) * 40.0 + 0.6, 0.0, 1.0))
 """
@@ -223,7 +238,7 @@ def gear_source(spokes: bool, see_through: bool) -> str:
 
 # Outside its bezel the dial shows the wheel under it, so its edge stays smooth.
 DIAL = """
-    f@: vec2 = abs(p SIDE vec2(0.0, tt_Near))
+    f@: vec2 = abs(p SIDE vec2(0.0, u_cell))
     r@: float = length(f@)
     # Distance to the quarter marks, then to the other hours: a quarter of a turn is enough.
     quarter@: float = max(-max(-f@.x, -f@.y) - 0.017, 0.33 - r@)
@@ -248,12 +263,12 @@ def hands_source() -> str:
     and it does not matter which one wins where they cross.
     """
     source = HEAD
-    for i, angle in enumerate(("tt_Time", "tt_DeltaTime", "tt_Far")):
+    for i, angle in enumerate(("u_hour", "u_minute", "u_second")):
         source += f"""
     d{i}: vec2 = vec2(sin({angle}), sin({angle} + 1.5707963))
     e{i}: vec2 = vec2(d{i}.y, -d{i}.x)
 """
-    body = f"    p@: vec2 = vec2(at.x - {DIAL_HUB.x:.4f}, at.y SIDE tt_Near - {DIAL_HUB.y:.4f})\n"
+    body = f"    p@: vec2 = vec2(at.x - {DIAL_HUB.x:.4f}, at.y SIDE u_cell - {DIAL_HUB.y:.4f})\n"
     for i, (length, width) in enumerate(HANDS):
         body += f"""
     u{i}@: float = dot(p@, d{i})
@@ -274,7 +289,7 @@ def hands_source() -> str:
 
 def pendulum_source() -> str:
     body = f"""
-    p@: vec2 = vec2(at.x - ({PIVOT.x:.4f}), at.y SIDE tt_Near - {PIVOT.y:.4f})
+    p@: vec2 = vec2(at.x - ({PIVOT.x:.4f}), at.y SIDE u_cell - {PIVOT.y:.4f})
     u@: float = dot(p@, d)
     e@: vec2 = p@ - d * {ROD}
     r@: float = length(e@)
@@ -288,7 +303,7 @@ def pendulum_source() -> str:
     rgb@: vec3 = vec3(0.78, 0.82, 0.88)
     rgb@ = rgb@ + (gold@ - rgb@) * bob@
 """
-    swing = "    d: vec2 = vec2(sin(tt_Time), -sin(tt_Time + 1.5707963))\n"
+    swing = "    d: vec2 = vec2(sin(u_angle), -sin(u_angle + 1.5707963))\n"
     return HEAD + swing + halves(body) + SEE_THROUGH
 
 
@@ -301,20 +316,14 @@ class Clockwork(TT3DViewStandAlone):
         # (node, half width, length or None for a disc): sized in ``fit``.
         self.shapes: list[tuple[TT2DPolygon, float, float | None]] = []
         hubs = layout()
-        # The plate is a 3D square, as 2D polygons never reach the last row and column.
-        backdrop = Prefab3D.unitary_square()
-        backdrop.material_id = self.add_shader(plate_source(hubs))
-        self.camera.move_at(glm.vec3(0, 0, 0))
-        self.camera.set_projectioninfo(dist_min=0.1, dist_max=100.0)
-        backdrop.local_transform = glm.translate(glm.vec3(-500, -500, 50)) * glm.scale(
-            glm.vec3(1000, 1000, 1)
-        )
-        self.rc.append_root(backdrop)
+        root = TT2DNode()
+        # The plate: a square behind everything, larger than any view.
+        plate = self.add_shader(plate_source(hubs))
+        self.add(root, square(), plate, glm.vec2(0), 0.9, False).scale = glm.vec2(500)
 
         # One opaque and one transparent node are shaded per cell. Neighbours share
         # cells where they mesh, so the train alternates: a gear on the plate (it
         # draws the plate between its teeth), then a see-through one over it.
-        root = TT2DNode()
         self.gears: list[tuple[TT2DPolygon, int]] = []
         see_through: list[bool] = []
         for i, (teeth, spokes, tint, parent, _) in enumerate(TRAIN):
@@ -390,32 +399,16 @@ class Clockwork(TT3DViewStandAlone):
         return node
 
     def add_shader(self, source: str, see_through: bool = False, **uniforms) -> int:
+        moving = {name: value for name, value in MOVING.items() if name in source}
+        uniforms = {**moving, **uniforms}
         types = {name: type(value) for name, value in uniforms.items()}
-        engine = {
-            "tt_Time": float,
-            "tt_DeltaTime": float,
-            "tt_Near": float,
-            "tt_Far": float,
-            "tt_Resolution": glm.vec2,
-        }
-        engine = {name: ty for name, ty in engine.items() if name in source}
-        bytecode, regs = all_passes_compilation(
-            share_constants(source), "shade", {**engine, **types}
-        )
+        bytecode, regs = all_passes_compilation(share_constants(source), "shade", types)
         for name, value in uniforms.items():
             regs.set_variable(name, value)
-
-        def register(name: str) -> int | None:
-            return regs.var_name_to_registers[name][1] if name in engine else None
 
         shader = materials.ShaderPy(
             bytecode,
             default_glyph=find_glyph_indices_py("▀"),
-            time_f32_reg=register("tt_Time"),
-            delta_time_f32_reg=register("tt_DeltaTime"),
-            near_f32_reg=register("tt_Near"),
-            far_f32_reg=register("tt_Far"),
-            resolution_v2_reg=register("tt_Resolution"),
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),
             blend_mode="alpha_blend" if see_through else "replace",
@@ -435,8 +428,8 @@ class Clockwork(TT3DViewStandAlone):
         view /= zoom
         cell = 2 * view.y / max(camera.screen_height, 1)
         for shader_id in self.shader_ids:
-            self.rc.material_buffer.set_shader_resolution(shader_id, view.x, view.y)
-            self.rc.material_buffer.set_shader_near(shader_id, cell / 4)
+            self.rc.material_buffer.set_shader_uniform(shader_id, "u_view", view)
+            self.rc.material_buffer.set_shader_uniform(shader_id, "u_cell", cell / 4)
         # Vertices are rounded to cells: a margin keeps every cell the outline touches.
         margin = 1.3 * cell
         for node, half_width, length in self.shapes:
@@ -507,21 +500,20 @@ class Clockwork(TT3DViewStandAlone):
         blur = min(4.0, max(0.0, abs(rate) / FPS - 0.1))
         for (node, mat), angle in zip(self.gears, train_angles(clock)):
             node.rotation = angle
-            buffer.set_shader_time(mat, angle % (2 * pi))
-            buffer.set_shader_far(mat, blur)
+            buffer.set_shader_uniform(mat, "u_angle", angle % (2 * pi))
+            buffer.set_shader_uniform(mat, "u_blur", blur)
 
         hour, minute, second = (
             2 * pi * (clock % period) / period for period in (HALF_DAY, 3600.0, 60.0)
         )
-        for hand, angle in zip(self.hands, (hour, minute, second)):
+        angles = {"u_hour": hour, "u_minute": minute, "u_second": second}
+        for hand, (name, angle) in zip(self.hands, angles.items()):
             hand.rotation = -angle  # clockwise
-        buffer.set_shader_time(self.hands_mat, hour)
-        buffer.set_shader_delta_time(self.hands_mat, minute)
-        buffer.set_shader_far(self.hands_mat, second)
+            buffer.set_shader_uniform(self.hands_mat, name, angle)
 
         lean = SWING * sin(pi * self.phase)
         self.arm.rotation = lean
-        buffer.set_shader_time(self.pendulum_mat, lean)
+        buffer.set_shader_uniform(self.pendulum_mat, "u_angle", lean)
 
     def before_render_step(self) -> None:
         # 5 bits per channel: smoother metal than the default 4.

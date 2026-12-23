@@ -43,7 +43,7 @@ The shader entry function may still list `tt_FragCoord` (or other builtins above
 1. Put each uniform name and its **type object** in `globals_dict` (for example `{"u_color": glm.vec3, "u_uv_bias": glm.vec2}`).
 2. Call `reg_settings.set_variable("u_color", glm.vec3(0.2, 0.4, 0.6))` (and likewise for every uniform register you care about). Uniforms you never seed read as **numeric zero** / **false** (Rust register banks start cleared).
 3. Pass the snapshot into the renderer: `register_seed=reg_settings.get_register_list()` and `ssa_json=reg_settings.ssa_json()` on `ShaderPy`.
-4. Optional **engine** uniforms (`tt_Time`, …) still use `ShaderPy.time_f32_reg` (etc.) and `MaterialBufferPy.set_shader_time` so values can change every frame **without** rebuilding the material. User uniforms have **no** `MaterialBufferPy` setters today: `add_shader` copies the seed banks once, so changing a user uniform means rebuilding `ShaderPy` / re-`add_shader` (or adding a host API later).
+4. Optional **engine** uniforms (`tt_Time`, …) still use `ShaderPy.time_f32_reg` (etc.) and `MaterialBufferPy.set_shader_time` so values can change every frame **without** rebuilding the material. User uniforms are set by name: `add_shader` copies the seed banks once as starting values, then `MaterialBufferPy.set_shader_uniform(material_id, "u_color", glm.vec3(...))` changes one for the next frame, with no rebuild. `get_shader_uniform` reads a value back and `shader_uniforms` lists the names and types a material accepts.
 
 ```python
 from pyglm import glm

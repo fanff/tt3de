@@ -290,8 +290,9 @@ Three rules:
   ``all_passes_compilation``, with its type (``float``, ``int``, ``glm.vec2``,
   ``glm.vec3``, ``glm.vec4``). ``set_variable`` raises ``ValueError`` for a name
   that is not in that dictionary.
-- User uniforms are copied when ``add_shader`` is called. To change one later,
-  build a new ``ShaderPy``.
+- ``set_variable`` gives the **starting** value: it is copied when ``add_shader``
+  is called. To change a uniform afterwards, see
+  `Changing a uniform at run time`_.
 - Engine uniforms such as ``tt_Time`` are stored **per material**. Update every
   material id, or the others stay frozen:
 
@@ -304,6 +305,57 @@ Three rules:
 
 Working references: ``demos/3d/ttsl_fog.py`` (one color per wall) and
 ``demos/3d/ttsl_planet.py`` (four bodies, one shader).
+
+Changing a uniform at run time
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Any uniform of a shader material can be changed after ``add_shader``, by the
+name it has in the shader source. Nothing is compiled again, and the new value
+is used from the next frame:
+
+.. code-block:: python
+
+    def before_render_step(self) -> None:
+        mb = self.rc.material_buffer
+        t = float(self.time_since_start())
+        mb.set_shader_uniform(self.shader_ids[0], "u_bands", 4.0 + 8.0 * glm.sin(t))
+        mb.set_shader_uniform(self.shader_ids[0], "u_color", glm.vec3(0.9, 0.3, 0.2))
+
+- ``set_shader_uniform(material_id, name, value)`` takes a ``bool``, an
+  ``int``, a ``float``, or a ``glm.vec2`` / ``vec3`` / ``vec4`` (a tuple or a
+  list of floats also works). The value must match the type declared in
+  ``globals_dict``; an ``int`` is accepted for a ``float`` uniform.
+- ``get_shader_uniform(material_id, name)`` returns the current value: a
+  ``bool``, an ``int``, a ``float``, or a tuple of floats.
+- ``shader_uniforms(material_id)`` returns a dictionary of every name the
+  material accepts with its type, for example
+  ``{"u_color": "vec3", "u_bands": "float", "tt_Time": "float"}``.
+- The value belongs to **one material**. Two materials built from the same
+  bytecode keep separate values.
+- A uniform that was never set reads as zero (``False`` for a ``bool``), so
+  ``reg.set_variable`` before ``add_shader`` is optional when the value is set
+  every frame.
+- The engine uniforms the shader was compiled with (``tt_Time``,
+  ``tt_Resolution``, …) are in the same list. ``set_shader_time`` and the
+  other ``set_shader_*`` helpers remain the usual way to set them.
+
+Errors:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Exception
+     - Cause
+   * - ``KeyError``
+     - The shader does not declare this name. The message lists the names it has.
+   * - ``TypeError``
+     - The value has the wrong type, for example a ``float`` for a ``vec3``.
+   * - ``ValueError``
+     - The material id is out of range, or is not a shader material.
+
+Working references: ``demos/2d/clockwork.py`` (angles and the time of day) and
+``demos/2d/dune_caravan.py`` (about 120 uniforms set every frame).
 
 One helper for every shader of a scene
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -413,6 +465,7 @@ Core classes
 - ``TT2DPoints``: points
 - ``TT2DLines``: line segments
 - ``TT2DPolygon``: polygon mesh + triangle index list
+- ``TT2DRect``: axis-aligned rectangle given by two corners
 - ``TT2DUnitSquare``: utility quad primitive
 
 Adding points and lines
@@ -484,6 +537,82 @@ Use ``update_step`` on the same view class to update transforms or materials eac
             x = glm.sin(t)
             y = glm.cos(t)
             self.some_node.set_local_transform(glm.translate(glm.vec3(x, y, 0.0)))
+
+Adding and removing nodes at run time
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A scene can change after ``initialize``. This works the same way for 2D and 3D
+nodes.
+
+.. code-block:: python
+
+    def on_event(self, event) -> None:
+        if isinstance(event, events.Click):
+            spark = TT2DPoints(point_list=[Point3D(0.0, 0.0, 0.0)], material_id=1)
+            self.root.add_child(spark)      # drawn from the next frame
+            self.sparks.append(spark)
+        elif isinstance(event, events.Key) and event.key == "c":
+            for spark in self.sparks:
+                spark.remove()              # no longer drawn
+            self.sparks.clear()
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Call
+     - Effect
+   * - ``parent.add_child(node)``
+     - Adds the node. When the parent is already in the scene, the node and
+       its children are drawn from the next frame.
+   * - ``node.remove()``
+     - Removes the node and its children, from its parent or from the roots.
+   * - ``parent.remove_child(node)``
+     - Same, called on the parent.
+   * - ``self.rc.remove_root(node)``
+     - Removes a node that was added with ``append_root``.
+
+- A removed node keeps its children and its settings. It can be added again,
+  to the same parent or to another one.
+- A removed node gives back its vertices, UVs, geometry slots and transform
+  slots. Nodes added later reuse them, so a scene that adds and removes nodes
+  all the time does not fill the buffers.
+- A node can be in the scene only once. Adding it a second time raises
+  ``ValueError``.
+- **Draw order:** a new node may take the slot of a removed one, so two shapes
+  at the same depth are not always drawn in the order they were added. Give
+  them different ``z`` values to fix which one is in front.
+
+The buffers have a fixed size, chosen when the view is created:
+
+.. code-block:: python
+
+    view = MyView(
+        vertex_buffer_size=4096,      # 3D vertices
+        vertex_2d_buffer_size=4096,   # 2D vertices
+        uv_buffer_size=4096,          # one entry per triangle or segment with UVs
+        geometry_buffer_size=1024,    # one entry per drawable node
+        transform_buffer_size=512,    # one entry per node
+    )
+
+When a node does not fit, ``add_child`` or ``append_root`` raises
+``RuntimeError`` or ``ValueError`` with the name of the full buffer, and the
+scene is left as it was before the call. A removed node frees one block of
+vertices; after many removals of different sizes the free space can be in
+several small blocks, so keep some margin above the largest number of vertices
+in use.
+
+To replace most of a scene at once (as ``demos/2d/spirograph.py`` does on
+resize), it is simpler to clear the buffers and insert the nodes again.
+
+Filling the whole view
+^^^^^^^^^^^^^^^^^^^^^^
+
+A ``TT2DPolygon`` or a ``TT2DRect`` that covers the view, or extends past it,
+fills every cell, including the last row and the last column. A background
+needs no extra row or column and no change to the size of the canvas.
+Points and lines are different: they are drawn **in** a cell, so their
+coordinates stop at the last cell.
 
 Raster sprite-sheet fonts
 ^^^^^^^^^^^^^^^^^^^^^^^^^

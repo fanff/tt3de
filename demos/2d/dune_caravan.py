@@ -14,15 +14,13 @@ see-through sheets would hide each other. The sky, the mesas and the dunes are
 painted back to front by one opaque shader instead (``desert``), each layer with
 its own scroll and zoom. The camels are 2D nodes on the transparent pass.
 
-Values that change at run time (scroll, palette, legs) reach the shaders through
-the ``LightBuffer``: a point light is nine floats that any shader can read, and
-custom uniforms cannot be changed once the material exists. Nothing is lit by them.
+Values that change at run time (scroll, palette, legs) are ``vec3`` uniforms of the
+shaders, set every frame with ``material_buffer.set_shader_uniform``.
 
 Run:
     uv run python demos/2d/dune_caravan.py
 """
 
-import re
 from math import atan, copysign, cos, exp, hypot, log2, pi, sin, sqrt, tau
 
 from pyglm import glm
@@ -33,7 +31,6 @@ from textual.widgets import Header
 from tt3de.glm_camera import ViewportScaleMode
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import (  # type: ignore[reportMissingImports]
-    LightBufferPy,
     find_glyph_indices_py,
     materials,
 )
@@ -110,14 +107,25 @@ DISCS = {
 }
 DISC_DOWN = -0.7  # height that hides a disc behind the dunes
 
-# Run-time values shared by the shaders, three per slot of the light buffer.
+# Run-time values, all vec3 uniforms. The desert shader takes every shared value but
+# the colors of the camels; a camel shader takes a few of them, and its own pose.
 SHARED = (
     "view sky extra disc disc_color disc_style "
     "freq1 phase1 freq2 phase2 front_freq front_phase "
     "mesa_top far_top mid_top front_top"
 ).split() + COLORS
-ACCESSORS = ("tt_lightColor", "tt_lightPosition", "tt_lightAttenuation")
-CAMEL0 = (len(SHARED) + 2) // 3  # first slot of the camels, which take four each
+DESERT_UNIFORMS = [name for name in SHARED if name not in ("camel", "rim", "cloth")]
+CAMEL_SHARED = (
+    "view",
+    "front_freq",
+    "front_phase",
+    "front_top",
+    "camel",
+    "rim",
+    "cloth",
+)
+JOINTS = [f"{joint}{leg}" for leg in range(4) for joint in ("knee", "foot")]
+CAMEL_UNIFORMS = (*CAMEL_SHARED, "place", "lean", "look", *JOINTS)
 
 
 def ridge_height(x: float) -> float:
@@ -129,29 +137,14 @@ def ridge_height(x: float) -> float:
 #
 # A TTSL shader has 255 registers per type and reuses none, so the code below
 # leans on the vector types: ``vec2`` values hold the upper and lower half of the
-# cell, ``vec3`` ones the three layers behind the front ridge.
+# cell, ``vec3`` ones the three layers behind the front ridge. A uniform takes one
+# register, whatever the number of times it is read.
 #
 # Everything starts from tt_FragPos, the exact center of the cell: the rasterizer
 # snaps the corners of a 2D polygon to whole cells, so its UVs wobble.
 #
 # Marks replaced from Python: ``@`` and ``&`` by ``halves``, ``%`` by the number of the
 # leg, ``$`` by the name of the layer, and the words in capitals by numbers.
-
-
-def bind(body: str, names) -> str:
-    """Connect the shared values a shader names to the light buffer.
-
-    A value used once is read in place, which saves the register of a variable.
-    """
-    header = ""
-    for name in names:
-        slot, part = divmod(SHARED.index(name), 3)
-        read, word = f"{ACCESSORS[part]}({slot})", rf"\b{name}\b"
-        if len(re.findall(word, body)) == 1:
-            body = re.sub(word, read, body)
-        else:
-            header += f"    {name}: vec3 = {read}\n"
-    return header + body
 
 
 def halves(body: str) -> str:
@@ -260,7 +253,6 @@ RETURN_SRC = """
 
 
 def desert_source() -> str:
-    names = [name for name in SHARED if name not in ("camel", "rim", "cloth")]
     source = START_SRC + "    reddish: vec3 = vec3(z, 0.34, 0.2)\n"
     source += SKY_SRC + halves(SKY_SAMPLE_SRC) + BACK_SRC + RIDGE_SRC
     for name in LAYERS:
@@ -276,15 +268,13 @@ def desert_source() -> str:
     source = source.replace("SPACING", str(SPACING)).replace("PERIOD", str(2 * SPACING))
     source = source.replace("REACH", f"{2 / SPACING:.4f}")
     source += RETURN_SRC.replace("ALPHA0", "o").replace("ALPHA1", "o")
-    return HEAD_SRC.replace("NAME", "desert") + bind(source, names)
+    return HEAD_SRC.replace("NAME", "desert") + source
 
 
 # One camel. The body comes from a small distance field in a texture (red: outline,
-# green: cloth); the legs are capsules between joints computed in Python.
+# green: cloth); the legs are capsules between joints computed in Python, the
+# uniforms ``knee0`` to ``foot3``. ``place``, ``lean`` and ``look`` are uniforms too.
 CAMEL_SRC = """
-    place: vec3 = tt_lightColor(u_slot0)
-    lean: vec3 = tt_lightPosition(u_slot0)
-    look: vec3 = tt_lightAttenuation(u_slot0)
     lx: float = (x * view.x - place.x) * place.z
     side: float = lx * lean.x
     drop: float = lx * lean.y
@@ -320,9 +310,8 @@ FIELD_SRC = """
 """
 # Distance to the thigh and to the shank, for both halves of the cell at once.
 LEG_SRC = """
-    knee%: vec3 = $KNEE
     thigh%: vec3 = knee% - $HIP
-    shank%: vec3 = $FOOT - knee%
+    shank%: vec3 = foot% - knee%
     k%0: vec3 = p0 - knee%
     k%1: vec3 = p1 - knee%
     s%: vec2 = clamp(vec2(dot($HIPto0, thigh%), dot($HIPto1, thigh%)) * bone, zero, one)
@@ -352,7 +341,6 @@ CAMEL_COLOR_SAMPLE_SRC = """
 
 
 def camel_source() -> str:
-    names = ("view", "front_freq", "front_phase", "front_top", "camel", "rim", "cloth")
     source = START_SRC + RIDGE_SRC + CAMEL_SRC
     source += "    behind: vec3 = camel * 1.9\n"
     source += (
@@ -363,13 +351,8 @@ def camel_source() -> str:
     )
     source += halves(CAMEL_SAMPLE_SRC) + SKIP_SRC + FIELD_SRC
     for leg, (hip, _) in enumerate(LEGS):
-        (knee_slot, knee), (foot_slot, foot) = (
-            divmod(3 + 2 * leg + i, 3) for i in (0, 1)
-        )
         source += (
-            LEG_SRC.replace("$KNEE", f"{ACCESSORS[knee]}(u_slot{knee_slot})")
-            .replace("$FOOT", f"{ACCESSORS[foot]}(u_slot{foot_slot})")
-            .replace("$HIP", f"hip{hip}")
+            LEG_SRC.replace("$HIP", f"hip{hip}")
             .replace("$SIDE", "near" if leg < 2 else "far")
             .replace("%", str(leg))
         )
@@ -380,7 +363,7 @@ def camel_source() -> str:
         "TEXY", f"{1 / FIELD_H:.5f}"
     )
     source += RETURN_SRC.replace("ALPHA", "alpha")
-    return HEAD_SRC.replace("NAME", "camel_puppet") + bind(source, names)
+    return HEAD_SRC.replace("NAME", "camel_puppet") + source
 
 
 # ------------------------------------------------------------- camel body ----
@@ -463,14 +446,17 @@ def body_texture(outline, cloth) -> list[tuple[int, int, int, int]]:
 
 class DuneCaravan(TT3DViewStandAlone):
     def initialize(self) -> None:
-        # The 3D camera stays at the origin: light positions are then passed as is.
-        self.camera.move_at(glm.vec3(0.0, 0.0, 0.0))
-        self.rc.light_buffer = LightBufferPy(32)
         # Slot 0 is what empty cells sample, so it must stay a plain static fill.
         self.rc.material_buffer.add_static((0, 0, 0), (0, 0, 0), 0)
 
+        # Every uniform starts at zero: before_render_step sets them all.
+        zero = glm.vec3(0.0)
         self.desert_mat = self.add_shader(
-            desert_source(), "desert", time=True, blend_mode="replace"
+            desert_source(),
+            "desert",
+            time=True,
+            blend_mode="replace",
+            **dict.fromkeys(DESERT_UNIFORMS, zero),
         )
         self.desert = TT2DUnitSquare(material_id=self.desert_mat, centered=True)
         self.rc.append_root(self.desert)
@@ -485,12 +471,16 @@ class DuneCaravan(TT3DViewStandAlone):
             )
         ]
         source = camel_source()
-        self.quads = []
+        self.quads, self.camel_mats = [], []
         for i in range(CAMELS):
-            slots = {f"u_slot{k}": CAMEL0 + 4 * i + k for k in range(4)}
             mat = self.add_shader(
-                source, "camel_puppet", "alpha_blend", u_body=kinds[i % 2], **slots
+                source,
+                "camel_puppet",
+                "alpha_blend",
+                u_body=kinds[i % 2],
+                **dict.fromkeys(CAMEL_UNIFORMS, zero),
             )
+            self.camel_mats.append(mat)
             quad = TT2DUnitSquare(material_id=mat, centered=True)
             quad.transparent = True
             self.rc.append_root(quad)
@@ -534,13 +524,7 @@ class DuneCaravan(TT3DViewStandAlone):
 
     async def on_event(self, event: events.Event) -> None:
         await super().on_event(event)
-        if isinstance(event, events.Resize):
-            # The rasterizer never fills the last row and column with 2D polygons:
-            # give it one more of each, outside of what is shown.
-            w, h = max(self.size.width, 3) + 1, max(self.size.height, 3) + 1
-            self.rc.update_wh(w, h)
-            self.camera.recalc_fov_h(w, h)
-        elif isinstance(event, events.MouseDown):
+        if isinstance(event, events.MouseDown):
             self.grabbed = event.x
             self.push = 0.0
             self.capture_mouse()
@@ -650,16 +634,11 @@ class DuneCaravan(TT3DViewStandAlone):
 
     # ------------------------------------------------------------- uniforms --
 
-    def write(self, slot: int, values) -> None:
-        """Store vec3 values, three per slot, in the order of ``ACCESSORS``."""
-        values = list(values)
-        while len(values) % 3:
-            values.append((0.0, 0.0, 0.0))
-        for i in range(0, len(values), 3):
-            color, position, attenuation = (glm.vec3(v) for v in values[i : i + 3])
-            self.rc.light_buffer.set_point(
-                slot + i // 3, color=color, position=position, attenuation=attenuation
-            )
+    def set_uniforms(self, material_id: int, values: dict) -> None:
+        """Give vec3 uniforms of a shader their value for the next render."""
+        set_uniform = self.rc.material_buffer.set_shader_uniform
+        for name, value in values.items():
+            set_uniform(material_id, name, glm.vec3(value))
 
     def before_render_step(self) -> None:
         # Smooth skies need more than the default 4 bits. A resize replaces the
@@ -703,7 +682,8 @@ class DuneCaravan(TT3DViewStandAlone):
         for i, wave in enumerate(("1", "2")):
             shared["freq" + wave] = [angles[name][i][0] for name in angles]
             shared["phase" + wave] = [angles[name][i][1] for name in angles]
-        self.write(0, (shared[name] for name in SHARED))
+        self.set_uniforms(self.desert_mat, {n: shared[n] for n in DESERT_UNIFORMS})
+        for_camels = {name: shared[name] for name in CAMEL_SHARED}
 
         # The desert always covers the screen, whatever the camera does.
         self.desert.set_local_transform(
@@ -712,11 +692,11 @@ class DuneCaravan(TT3DViewStandAlone):
         )
         texel = min(0.19, 2.0 * half_row * half_h / CAMEL)
         for i in range(CAMELS):
+            self.set_uniforms(self.camel_mats[i], for_camels)
             self.pose_camel(i, camera, texel)
 
     def pose_camel(self, i: int, camera: glm.vec2, texel: float) -> None:
         x = self.caravan_x + ((CAMELS - 1) / 2 - i) * SPACING
-        slot = CAMEL0 + 4 * i
         # A turning puppet gets thin, but never flat: the shader divides by this.
         facing = copysign(max(0.12, abs(self.facing)), self.facing)
         walk = self.walked / (CAMEL * STRIDE) + i * 0.37
@@ -728,8 +708,8 @@ class DuneCaravan(TT3DViewStandAlone):
         # Lean around the hips and not the ground: the head stays inside of the quad.
         shift_x, shift_y = HIP_Y * s, HIP_Y * (1.0 - c)
 
-        joints = []
-        for hip, phase in LEGS:
+        pose = {}
+        for leg, (hip, phase) in enumerate(LEGS):
             step = (walk + phase) % 1.0
             # Foot down: it moves back exactly as fast as the body moves forward,
             # so it stays on one spot of the ridge. Then it swings to the front.
@@ -748,19 +728,20 @@ class DuneCaravan(TT3DViewStandAlone):
             bend = sqrt(max(0.0, BONE * BONE - span * span / 4)) / span
             bend = min(bend, 0.35) * (1.0 if hip else -1.0)
             knee = (HIPS[hip] + dx / 2 - dy * bend, HIP_Y + dy / 2 + dx * bend)
-            joints += [(*knee, 0.0), (*foot, 0.0)]
+            pose[f"knee{leg}"] = (*knee, 0.0)
+            pose[f"foot{leg}"] = (*foot, 0.0)
 
         # Rim light needs room: at low zoom it would lighten the whole silhouette.
         rim = min(0.85, 0.03 / texel)
         lamp = 2.0 * self.palette[COLORS.index("night")].y * (1 - i % 2)
-        place = (
+        pose["place"] = (
             x + CAMEL * facing * shift_x - camera.x,
             y + CAMEL * shift_y - camera.y,
             1.0 / (CAMEL * facing),
         )
-        self.write(
-            slot, (place, (c, s, 1.0 / CAMEL), (1.0 / texel, rim, lamp), *joints)
-        )
+        pose["lean"] = (c, s, 1.0 / CAMEL)
+        pose["look"] = (1.0 / texel, rim, lamp)
+        self.set_uniforms(self.camel_mats[i], pose)
         # Quads touch but never overlap: only one transparent surface per cell.
         self.quads[i].set_local_transform(
             glm.translate(glm.vec3(x, y + 0.3 * CAMEL, 0.1))

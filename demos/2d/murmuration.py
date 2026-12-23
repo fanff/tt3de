@@ -24,10 +24,10 @@ from textual.app import App, ComposeResult
 from textual.widgets import Header
 
 from tt3de.glm_camera import ViewportScaleMode
-from tt3de.points import Point2D, Point3D
+from tt3de.points import Point3D
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
-from tt3de.tt_2dnodes import TT2DLines, TT2DNode, TT2DPoints, TT2DUnitSquare
+from tt3de.tt_2dnodes import TT2DNode, TT2DPoints, TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
 MIN_BIRDS, START_BIRDS, MAX_BIRDS, SCROLL_STEP = 50, 150, 250, 10
@@ -114,22 +114,6 @@ class Murmuration(TT3DViewStandAlone):
         self.root2d = TT2DNode()
 
         self.sky = TT2DUnitSquare(material_id=self.add_sky_shader(), centered=True)
-        # A 2D polygon never fills the last column and the last row of the view, but a
-        # line does: this one follows both edges with the same shader.
-        self.sky.add_child(
-            TT2DLines(
-                point_list=[
-                    Point3D(0.5, 0.5, 0.0),
-                    Point3D(0.5, -0.5, 0.0),
-                    Point3D(-0.5, -0.5, 0.0),
-                ],
-                segment_uv=[
-                    (Point2D(1.0, 1.0), Point2D(1.0, 0.0)),
-                    (Point2D(1.0, 0.0), Point2D(0.0, 0.0)),
-                ],
-                material_id=self.sky_shader,
-            )
-        )
         self.root2d.add_child(self.sky)
 
         self.bird_mats = [

@@ -208,11 +208,7 @@ class LavaLamp(TT3DViewStandAlone):
 
     async def on_event(self, event: events.Event) -> None:
         await super().on_event(event)
-        if isinstance(event, events.Resize):
-            # Triangles never reach the last row and column of the canvas: with one
-            # more of each than the view shows, no black border is visible.
-            self.rc.update_wh(self.size.width + 1, self.size.height + 1)
-        elif isinstance(event, events.Key):
+        if isinstance(event, events.Key):
             if event.key == "space":
                 self.palette = (self.palette + 1) % len(PALETTES)
             elif event.key == "g":
