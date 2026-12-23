@@ -10,6 +10,9 @@ Everything is procedural (no texture, no model file). It combines:
   the turning tree and leave colored pools on the snow;
 - glyph points for the snowflakes, the bulbs and the star.
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/winter_night.py
 """
@@ -21,7 +24,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Header
 
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
@@ -35,17 +38,29 @@ FLAKES, SNOW_TOP = 110, 9.0
 OVERLAY = ("alpha_blend", "replace_from_shader")  # blend mode, glyph policy
 STAR_POS = glm.vec3(0.0, TIERS[-1][0] + TIERS[-1][2] + 0.25, 0.0)  # just above the tip
 FALLOFF = (1.0, 0.0, 0.3)  # the shaders apply their own 1 / (1 + 0.3 d²)
-OUT = "    return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)\n"
 
 
-def unroll(body: str, count: int = 2) -> str:
-    """Repeat shader lines ``count`` times, replacing ``@`` with the index.
-
-    The default 2 shades the upper then the lower half of the cell.
-    """
+def unroll(body: str, count: int) -> str:
+    """Repeat shader lines ``count`` times, replacing ``@`` with the index."""
     return "".join(body.replace("@", str(i)) for i in range(count))
 
 
+def shader_source(src: tuple[str, str], samples: int) -> str:
+    """TTSL source of a shader taking 1 or 2 samples per cell.
+
+    Sample 0 is the upper half of the cell and sample 1 the lower half. With a
+    single sample, both colors of the cell are the same.
+    """
+    head, body = src
+    a, b = "rgb0", f"rgb{samples - 1}"
+    return (
+        f"{head}{unroll(body, samples)}    return (vec4({a}.x, {a}.y, {a}.z, 1.0),"
+        f" vec4({b}.x, {b}.y, {b}.z, 1.0), 0)\n"
+    )
+
+
+# A shader is a (head, body) pair: the head runs once per cell, the body once per
+# sample, with ``@`` standing for the sample index.
 SKY_SRC = (
     """
 def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
@@ -64,9 +79,8 @@ def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     glow: float = clamp(one - band * 5.0, 0.0, one) * clamp(one + band * 25.0, 0.0, one)
     rays: float = 0.7 + 0.3 * sin(x * 260.0 + 4.0 * sin(slow + x * 7.0))
     aurora: vec3 = (vec3(0.1, 0.9, 0.45) + vec3(0.5, -0.7, 0.4) * clamp(band * 7.0, 0.0, one)) * (glow * glow * rays)
-"""
-    + unroll(
-        """
+""",
+    """
     uv@: vec2 = tt_TexCoord@
     rgb@: vec3 = night + haze * (one - uv@.y) + aurora
     h@: float = fract(sin(dot(floor(vec2(uv@.x * 560.0, uv@.y * 200.0)), seed)) * 43758.547)
@@ -75,9 +89,7 @@ def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     # Jagged mountain ridge from two triangle waves.
     if uv@.y < 0.045 + 0.09 * abs(fract(uv@.x * 6.0) - 0.5) + 0.04 * abs(fract(uv@.x * 17.0) - 0.5):
         rgb@ = night
-"""
-    )
-    + OUT
+""",
 )
 
 
@@ -95,18 +107,15 @@ GROUND_SRC = (
 def ground(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     lit: vec3 = vec3(0.30, 0.38, 0.62)
 """
-    + lights("1.6", STAR)  # the star is too high to light the snow
-    + unroll(
-        """
+    + lights("1.6", STAR),  # the star is too high to light the snow
+    """
     p@: vec2 = vec2(tt_TexCoord@.x * 80.0, tt_TexCoord@.y * 52.0)
     # Soft drifts, then a few flakes catching the light.
     rgb@: vec3 = lit * ((0.85 + 0.15 * sin(p@.x * 0.9) * sin(p@.y * 1.3)) * (1.0 - 0.75 * tt_TexCoord@.y))
     h@: float = fract(sin(dot(floor(p@ * 4.0), vec2(12.9898, 78.233))) * 43758.547)
     if h@ > 0.97 and sin(tt_Time * 3.0 + h@ * 900.0) > 0.6:
         rgb@ = rgb@ * 1.7
-"""
-    )
-    + OUT
+""",
 )
 
 PINE_LIGHTS = lights("(0.3 + 2.2 * max(dot(n, normalize(to@)), 0.0))", STAR + 1)
@@ -116,22 +125,19 @@ def pine(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     n: vec3 = -normalize(tt_Normal)
     lit: vec3 = vec3(0.30, 0.38, 0.60) * (0.45 + 1.1 * max(dot(n, vec3(-0.55, 0.45, -0.70)), 0.0))
 """
-    + PINE_LIGHTS
-    + unroll(
-        """
+    + PINE_LIGHTS,
+    """
     # Distance from the tip of the cone (0) to its rim (1).
     r@: float = length(tt_TexCoord@ - vec2(0.5, 0.5)) * 2.0
     c@: vec3 = vec3(0.10, 0.42, 0.20) * (0.45 + 0.55 * r@)
     if r@ > 0.80 + 0.10 * sin(tt_TexCoord@.x * 45.0) * sin(tt_TexCoord@.y * 45.0):
         c@ = vec3(0.85, 0.92, 1.0)
     rgb@: vec3 = vec3(c@.x * lit.x, c@.y * lit.y, c@.z * lit.z)
-"""
-    )
-    + OUT
+""",
 )
 
 
-class WinterNight(TT3DViewStandAlone):
+class WinterNight(DualRenderingView):
     def __init__(self) -> None:
         # About 175 nodes (flakes, cones, bulbs): more than the default 64 transforms.
         super().__init__(transform_buffer_size=256, geometry_buffer_size=256)
@@ -177,7 +183,8 @@ class WinterNight(TT3DViewStandAlone):
         self.rc.append_root(self.pine)
 
         # A few smaller trees further away: the same shader without the garland lights.
-        far_mat = self.add_shader(PINE_SRC.replace(PINE_LIGHTS, ""), "pine")
+        head, body = PINE_SRC
+        far_mat = self.add_shader((head.replace(PINE_LIGHTS, ""), body), "pine")
         for i in range(7):
             z = 5.0 + (i * 7.3) % 20.0
             x = (1.0 if i % 2 else -1.0) * (0.28 + 0.035 * i) * (z + 9.5)
@@ -234,11 +241,18 @@ class WinterNight(TT3DViewStandAlone):
         )
         return self.rc.material_buffer.add_static_color(cell)
 
-    def add_shader(self, src: str, entry: str) -> int:
+    def add_shader(self, src: tuple[str, str], entry: str) -> int:
+        """Add the double and the single version of a shader; returns the double id."""
+        return self.add_rendering_pair(
+            self.add_version(shader_source(src, 2), entry, "▀"),
+            self.add_version(shader_source(src, 1), entry, "█"),
+        )
+
+    def add_version(self, src: str, entry: str, glyph: str) -> int:
         bytecode, regs = all_passes_compilation(src, entry, {GLOBAL_VAR_TT_TIME: float})
         shader = materials.ShaderPy(
             bytecode,
-            default_glyph=find_glyph_indices_py("▀"),
+            default_glyph=find_glyph_indices_py(glyph),
             time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),

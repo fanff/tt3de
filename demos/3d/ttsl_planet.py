@@ -12,6 +12,9 @@ engine in one scene:
 * rim glow from ``tt_Normal`` / ``tt_ViewPos``
 * scene-graph orbits, an orbiting camera, and glyph points for the star field
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/ttsl_planet.py
 """
@@ -26,14 +29,15 @@ from textual.widgets import Header
 
 from tt3de.glm_camera import ViewportScaleMode
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
-SHADER_SRC = dedent(
+# The head runs once per cell, the body once per sample: ``@`` is the sample index.
+SHADER_HEAD = dedent(
     """
-    def planet(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:
+    def planet(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
         n: vec3 = normalize(tt_Normal) * -1.0  # prefab normals point inward
         to_ember: vec3 = tt_lightPosition(1) - tt_ViewPos
         dist: float = length(to_ember)
@@ -43,26 +47,36 @@ SHADER_SRC = dedent(
         direct: vec3 = tt_lightColor(1) * ember + tt_lightColor(2) * sun
         shade: vec3 = (tt_lightColor(0) + direct * (1.0 + rim * rim)) * (1.0 - u_glow)
         shade = clamp(shade + vec3(u_glow, u_glow, u_glow), vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0))
-
-        # Turbulent latitude bands; U is periodic so the seam stays invisible.
-        swirl0: float = sin(tt_TexCoord0.x * 12.566 + tt_Time * 0.5)
-        swirl1: float = sin(tt_TexCoord1.x * 12.566 + tt_Time * 0.5)
-        w0: float = 0.5 + 0.5 * sin(tt_TexCoord0.y * u_bands + swirl0 * 1.6)
-        w1: float = 0.5 + 0.5 * sin(tt_TexCoord1.y * u_bands + swirl1 * 1.6)
-        c0: vec3 = u_a * (1.0 - w0) + u_b * w0
-        c1: vec3 = u_a * (1.0 - w1) + u_b * w1
-        # vec3 * vec3 is not a TTSL op yet, so tint per component.
-        top: vec3 = vec3(c0.x * shade.x, c0.y * shade.y, c0.z * shade.z)
-        bot: vec3 = vec3(c1.x * shade.x, c1.y * shade.y, c1.z * shade.z)
-        return (vec4(top.x, top.y, top.z, 1.0), vec4(bot.x, bot.y, bot.z, 1.0), 0)
     """
 )
+SHADER_BODY = """
+    # Turbulent latitude bands; U is periodic so the seam stays invisible.
+    swirl@: float = sin(tt_TexCoord@.x * 12.566 + tt_Time * 0.5)
+    w@: float = 0.5 + 0.5 * sin(tt_TexCoord@.y * u_bands + swirl@ * 1.6)
+    c@: vec3 = u_a * (1.0 - w@) + u_b * w@
+    # vec3 * vec3 is not a TTSL op yet, so tint per component.
+    rgb@: vec3 = vec3(c@.x * shade.x, c@.y * shade.y, c@.z * shade.z)
+"""
+
+
+def shader_source(samples: int) -> str:
+    """TTSL source taking 1 or 2 samples per cell (0: upper half, 1: lower half).
+
+    With a single sample, both colors of the cell are the same.
+    """
+    lines = "".join(SHADER_BODY.replace("@", str(i)) for i in range(samples))
+    a, b = "rgb0", f"rgb{samples - 1}"
+    return (
+        f"{SHADER_HEAD}{lines}    return (vec4({a}.x, {a}.y, {a}.z, 1.0),"
+        f" vec4({b}.x, {b}.y, {b}.z, 1.0), 0)\n"
+    )
+
 
 EMBER = (1.0, 0.62, 0.30)  # point light color
 EMBER_ORBIT = 2.3
 
 
-class PlanetDemo(TT3DViewStandAlone):
+class PlanetDemo(DualRenderingView):
     def __init__(self) -> None:
         super().__init__(
             vertex_buffer_size=8192,
@@ -72,16 +86,24 @@ class PlanetDemo(TT3DViewStandAlone):
         )
 
     def _material(self, a, b, bands: float, glow: float = 0.0) -> int:
-        reg = self._reg_template.fork()
+        """Add the double and the single version of a material; returns the double id."""
+        return self.add_rendering_pair(
+            self._version(self._double_shader, "▀", a, b, bands, glow),
+            self._version(self._single_shader, "█", a, b, bands, glow),
+        )
+
+    def _version(self, shader, glyph: str, a, b, bands: float, glow: float) -> int:
+        bytecode, reg_template = shader
+        reg = reg_template.fork()
         reg.set_variable("u_a", glm.vec3(a))
         reg.set_variable("u_b", glm.vec3(b))
         reg.set_variable("u_bands", bands)
         reg.set_variable("u_glow", glow)
         mat_id = self.rc.material_buffer.add_shader(
             materials.ShaderPy(
-                self._bytecode,
+                bytecode,
                 time_f32_reg=reg.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
-                default_glyph=find_glyph_indices_py("▀"),
+                default_glyph=find_glyph_indices_py(glyph),
                 register_seed=reg.get_register_list(),
                 ssa_json=reg.ssa_json(),
             )
@@ -104,16 +126,16 @@ class PlanetDemo(TT3DViewStandAlone):
         mats = self.rc.material_buffer
         mats.add_static((0, 0, 0), (0, 0, 0), find_glyph_indices_py(" "))  # 0: space
 
-        self._bytecode, self._reg_template = all_passes_compilation(
-            SHADER_SRC,
-            "planet",
-            {
-                GLOBAL_VAR_TT_TIME: float,
-                "u_a": glm.vec3,
-                "u_b": glm.vec3,
-                "u_bands": float,
-                "u_glow": float,
-            },
+        uniforms = {
+            GLOBAL_VAR_TT_TIME: float,
+            "u_a": glm.vec3,
+            "u_b": glm.vec3,
+            "u_bands": float,
+            "u_glow": float,
+        }
+        self._double_shader, self._single_shader = (
+            all_passes_compilation(shader_source(samples), "planet", uniforms)
+            for samples in (2, 1)
         )
         self._shader_ids: list[int] = []
         giant = self._material((0.95, 0.55, 0.25), (0.35, 0.12, 0.40), bands=26.0)

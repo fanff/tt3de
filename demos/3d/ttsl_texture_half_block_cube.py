@@ -8,12 +8,14 @@ The software rasterizer writes **two** vertical samples per terminal cell:
 ``tt_texture`` so you get ~2× vertical resolution when paired with the ``▀``
 (upper half block) glyph: front color paints the top half, back color the bottom.
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/ttsl_texture_half_block_cube.py
 """
 
 from pathlib import Path
-from textwrap import dedent
 
 from pyglm import glm
 from textual.app import App, ComposeResult
@@ -23,34 +25,32 @@ from tt3de.asset_fastloader import fast_load
 from tt3de.glm_camera import ViewportScaleMode
 from tt3de.richtexture import ImageTexture
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import all_passes_compilation
 
 CUBE_SCALE = 2.1
 
-SHADER_SRC = dedent(
-    """
-    def texshade(
-        tt_TexCoord0: vec2,
-        tt_TexCoord1: vec2,
-    ) -> tuple[vec4, vec4, int]:
-        upper: vec4 = tt_texture(0, tt_TexCoord0)
-        lower: vec4 = tt_texture(0, tt_TexCoord1)
-        top_rgb: vec4 = vec4(upper.x, upper.y, upper.z, 1.0)
-        bot_rgb: vec4 = vec4(lower.x, lower.y, lower.z, 1.0)
-        return (top_rgb, bot_rgb, 0)
-    """
-)
+# Runs once per sample: ``@`` is 0 (upper half of the cell) then 1 (lower half).
+SAMPLE_SRC = """
+    texel@: vec4 = tt_texture(0, tt_TexCoord@)
+    rgb@: vec4 = vec4(texel@.x, texel@.y, texel@.z, 1.0)
+"""
 
 
-class TTSLHalfBlockTextureCubeDemo(TT3DViewStandAlone):
+def shader_source(samples: int) -> str:
+    """TTSL source taking 1 or 2 samples per cell; with 1, both colors are the same."""
+    args = "".join(f"tt_TexCoord{i}: vec2, " for i in range(samples))
+    body = "".join(SAMPLE_SRC.replace("@", str(i)) for i in range(samples))
+    return (
+        f"def texshade({args}) -> tuple[vec4, vec4, int]:"
+        f"{body}    return (rgb0, rgb{samples - 1}, 0)\n"
+    )
+
+
+class TTSLHalfBlockTextureCubeDemo(DualRenderingView):
     def initialize(self) -> None:
-        self._bytecode, self._reg_settings = all_passes_compilation(
-            SHADER_SRC, "texshade", {}
-        )
-
         self.camera.set_viewport_scale_mode(ViewportScaleMode.FIT)
         self.camera.point_at(glm.vec3(0.0, 0.0, 0.0))
 
@@ -66,14 +66,10 @@ class TTSLHalfBlockTextureCubeDemo(TT3DViewStandAlone):
             img.image_width, img.image_height, img.chained_data(), True, True
         )
 
-        half_block = find_glyph_indices_py("▀")
-        shader_mat = materials.ShaderPy(
-            self._bytecode,
-            default_glyph=half_block,
-            register_seed=self._reg_settings.get_register_list(),
-            ssa_json=self._reg_settings.ssa_json(),
+        self._shader_mat_id = self.add_rendering_pair(
+            self.add_shader(samples=2, glyph="▀"),
+            self.add_shader(samples=1, glyph="█"),
         )
-        self._shader_mat_id = self.rc.material_buffer.add_shader(shader_mat)
 
         self.root3Dnode = TT3DNode()
         self._cube = Prefab3D.unitary_cube()
@@ -83,6 +79,16 @@ class TTSLHalfBlockTextureCubeDemo(TT3DViewStandAlone):
         self._cube.local_transform = self._cube_scale
         self.root3Dnode.add_child(self._cube)
         self.rc.append_root(self.root3Dnode)
+
+    def add_shader(self, samples: int, glyph: str) -> int:
+        bytecode, regs = all_passes_compilation(shader_source(samples), "texshade", {})
+        shader = materials.ShaderPy(
+            bytecode,
+            default_glyph=find_glyph_indices_py(glyph),
+            register_seed=regs.get_register_list(),
+            ssa_json=regs.ssa_json(),
+        )
+        return self.rc.material_buffer.add_shader(shader)
 
     def update_step(self, delta_time: float) -> None:
         angle = float(self.time_since_start()) * 0.9

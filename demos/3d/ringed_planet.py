@@ -11,10 +11,14 @@ Everything is procedural (no texture, no model file). It combines:
 - the rings are one alpha-blended quad, carved into bands by its shader;
 - the scene graph: turning 3 belt nodes moves all the rocks.
 
+Press ``m`` (or click the overlay) to compare with single rendering: one sample
+per cell and the ``█`` glyph. Both versions come from the same shader source.
+
 Run:
     uv run python demos/3d/ringed_planet.py
 """
 
+import re
 from math import cos, pi, sin
 from random import Random
 
@@ -23,7 +27,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Header
 
 from tt3de.prefab3d import Prefab3D
-from tt3de.textual_standalone import TT3DViewStandAlone
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
@@ -46,12 +50,32 @@ PALETTE = {
 }
 
 
-def halves(body: str) -> str:
-    """Repeat shader lines for the upper then lower half of the ``▀`` cell.
+def shader_source(src: tuple[str, str, str], samples: int) -> str:
+    """TTSL source of a (head, body, color) shader taking 1 or 2 samples per cell.
 
-    ``@`` becomes the half index, ``$`` the matching ``vec2`` component.
+    The head runs once per cell. The body runs once per sample: the upper then
+    the lower half of the cell, or only one for both. ``color`` is what a sample
+    returns. In all of them ``@`` is the sample index.
+
+    The head may compute both samples at once: ``pack`` is a ``vec2``, ``pack[e@]``
+    is ``vec2(e0, e1)`` and ``.$`` reads the value of a sample. With a single
+    sample, these are plain floats.
     """
-    return "".join(body.replace("@", i).replace("$", c) for i, c in ("0x", "1y"))
+    head, body, color = src
+    if samples == 2:
+        head = re.sub(
+            r"pack\[(.*?)\]",
+            lambda m: f"vec2({m[1].replace('@', '0')}, {m[1].replace('@', '1')})",
+            head,
+        ).replace(": pack", ": vec2")
+        halves = (("0", ".x"), ("1", ".y"))
+    else:
+        head = re.sub(r"pack\[(.*?)\]", lambda m: m[1].replace("@", "0"), head)
+        head = head.replace(": pack", ": float")
+        halves = (("0", ""),)
+    lines = "".join(body.replace("@", i).replace(".$", c) for i, c in halves)
+    upper, lower = color.replace("@", "0"), color.replace("@", str(samples - 1))
+    return f"{head}{lines}\n    return ({upper}, {lower}, 0)\n"
 
 
 def density(out: str, r: str) -> str:
@@ -76,17 +100,15 @@ def shadow(name: str, caster: int, radius: float) -> str:
 """
 
 
-RETURN = """
-    return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)
-"""
+OPAQUE = "vec4(rgb@.x, rgb@.y, rgb@.z, 1.0)"
 
 SKY_SRC = (
     """
 def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     s: float = max(dot(normalize(tt_ViewPos), tt_lightDirection(0)), 0.0)
     glare: vec3 = vec3(1.0, 0.72, 0.42) * (0.0011 / (1.0011 - s))
-"""
-    + halves("""
+""",
+    """
     uv@: vec2 = tt_TexCoord@
     # Nebula: two sine clouds along a wavy galactic plane.
     g@: float = uv@.y - 0.5 + 0.09 * sin(uv@.x * 12.566)
@@ -96,8 +118,8 @@ def sky(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     h@: float = fract(sin(dot(floor(vec2(uv@.x * 520.0, uv@.y * 260.0)), vec2(12.9898, 78.233))) * 43758.547)
     if h@ > 0.990 - 0.010 * fog@:
         rgb@ = rgb@ + vec3(0.75, 0.82, 1.0) * (0.55 + 0.40 * sin(tt_Time * 2.0 + h@ * 9000.0))
-""")
-    + RETURN
+""",
+    OPAQUE,
 )
 
 PLANET_SRC = (
@@ -125,18 +147,16 @@ def planet(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     rim: float = 1.0 - max(0.0 - dot(n, eye), 0.0)
     air: vec3 = vec3(0.12, 0.30, 0.70) * (rim * rim * rim * day)
     air = air + vec3(1.0, 0.40, 0.15) * (rim * rim * rim * rim * max(dot(eye, sun), 0.0) * 0.7)
-"""
-    + """
-    # Cloud bands, bent by waves drifting in opposite directions. Each vec2 holds
-    # the upper and lower half of the cell: both are computed at once.
-    x: vec2 = vec2(tt_TexCoord0.x, tt_TexCoord1.x) * 6.28318
-    y: vec2 = vec2(tt_TexCoord0.y, tt_TexCoord1.y)
-    drift: vec2 = vec2(0.5, 0.5) * tt_Time
-    w: vec2 = sin(x * 5.0 + y * 31.0 + drift) + sin(x * 11.0 - y * 57.0 - drift) * 0.6
-    b: vec2 = sin(y * 44.0 + w * 0.55) * 0.5 + vec2(0.5, 0.5)
-    c: vec2 = sin(y * 97.0 + w * 0.90) * 0.2 + vec2(0.2, 0.2)
-"""
-    + halves("""
+    # Cloud bands, bent by waves drifting in opposite directions. All the samples
+    # of the cell are computed at once.
+    x: pack = pack[tt_TexCoord@.x] * 6.28318
+    y: pack = pack[tt_TexCoord@.y]
+    drift: pack = pack[0.5] * tt_Time
+    w: pack = sin(x * 5.0 + y * 31.0 + drift) + sin(x * 11.0 - y * 57.0 - drift) * 0.6
+    b: pack = sin(y * 44.0 + w * 0.55) * 0.5 + pack[0.5]
+    c: pack = sin(y * 97.0 + w * 0.90) * 0.2 + pack[0.2]
+""",
+    """
     col@: vec3 = u_dark + (u_pale - u_dark) * b.$
     col@ = col@ + (u_grey - col@) * c.$
     # The great storm: a swirling oval.
@@ -144,10 +164,11 @@ def planet(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     if e@ < 0.8:
         col@ = u_storm + (col@ - u_storm) * (e@ * e@ * 1.5 + 0.12 * sin(e@ * 24.0 - tt_Time * 2.0))
     rgb@: vec3 = vec3(col@.x * light.x, col@.y * light.y, col@.z * light.z) + air
-""")
-    + RETURN
+""",
+    OPAQUE,
 )
 
+# Lit once per cell in both modes, so there is a single version of it.
 ROCK_SRC = (
     """
 def rock(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
@@ -170,28 +191,24 @@ RING_SRC = (
 def rings(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
     sun: vec3 = tt_lightDirection(0)
 """
-    + shadow("lit", PLANET, PLANET_RADIUS)
-    + halves(
-        """
+    + shadow("lit", PLANET, PLANET_RADIUS),
+    """
     p@: vec2 = (tt_TexCoord@ - vec2(0.5, 0.5)) * 2.0
     r@: float = length(p@)
 """
-        + density("d@", "r@")
-        + """
+    + density("d@", "r@")
+    + """
     c@: vec3 = (vec3(0.62, 0.46, 0.34) + vec3(0.33, 0.44, 0.50) * d@) * (0.05 + 0.90 * lit)
     # Ice glitter: a few grains flash as they tumble.
     h@: float = fract(sin(dot(floor(p@ * 90.0), vec2(12.9898, 78.233))) * 43758.547)
     if h@ > 0.97 and sin(tt_Time * 3.0 + h@ * 7000.0) > 0.6:
         c@ = c@ + vec3(0.35, 0.40, 0.50) * lit
-"""
-    )
-    + """
-    return (vec4(c0.x, c0.y, c0.z, d0 * 0.9), vec4(c1.x, c1.y, c1.z, d1 * 0.9), 0)
-"""
+""",
+    "vec4(c@.x, c@.y, c@.z, d@ * 0.9)",
 )
 
 
-class RingedPlanet(TT3DViewStandAlone):
+class RingedPlanet(DualRenderingView):
     def __init__(self) -> None:
         super().__init__(transform_buffer_size=128)
 
@@ -202,7 +219,7 @@ class RingedPlanet(TT3DViewStandAlone):
         # Slot 0 is what empty cells sample, so it must stay a plain static fill.
         self.rc.material_buffer.add_static((0, 0, 0), (0, 0, 0), 0)
         self.shader_ids: list[int] = []
-        rock_mat = self.add_shader(ROCK_SRC, "rock")
+        rock_mat = self.add_version(ROCK_SRC, "rock", "▀")
 
         self.sky = Prefab3D.latlong_uv_sphere(90.0, 10, 16)
         self.sky.triangles = [(a, c, b) for a, b, c in self.sky.triangles]  # inside out
@@ -252,7 +269,18 @@ class RingedPlanet(TT3DViewStandAlone):
             )
             self.rc.append_root(rings)
 
-    def add_shader(self, src: str, entry: str, blend_mode=None, **uniforms) -> int:
+    def add_shader(
+        self, src: tuple[str, str, str], entry: str, blend_mode=None, **uniforms
+    ) -> int:
+        """Add the double and the single version of a shader; returns the double id."""
+        return self.add_rendering_pair(
+            self.add_version(shader_source(src, 2), entry, "▀", blend_mode, **uniforms),
+            self.add_version(shader_source(src, 1), entry, "█", blend_mode, **uniforms),
+        )
+
+    def add_version(
+        self, src: str, entry: str, glyph: str, blend_mode=None, **uniforms
+    ) -> int:
         types = {name: type(value) for name, value in uniforms.items()}
         bytecode, regs = all_passes_compilation(
             src, entry, {GLOBAL_VAR_TT_TIME: float, **types}
@@ -261,7 +289,7 @@ class RingedPlanet(TT3DViewStandAlone):
             regs.set_variable(name, value)
         shader = materials.ShaderPy(
             bytecode,
-            default_glyph=find_glyph_indices_py("▀"),
+            default_glyph=find_glyph_indices_py(glyph),
             time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),

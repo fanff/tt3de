@@ -1,7 +1,7 @@
 # tt3de-core
 
 `tt3de-core` is the Python-independent Rust rendering core for
-[TT3DE](https://github.com/fanff/tt3de). It contains the geometry, raster,
+[TT3DE](https://gitea.home.glhfgg.info/botbot/tt3de). It contains the geometry, raster,
 material, texture, buffer, and TTSL runtime modules without PyO3.
 
 Build and test the core from the repository root:

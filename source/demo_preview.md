@@ -28,6 +28,7 @@ the Textual `App` of the demo, not the view.
 | `--width N`, `--height N` | Size of the headless terminal, in columns and rows (default `200` x `56`). |
 | `--time S` | Freeze the scene clock at `S` seconds. |
 | `--delay S` | Real seconds to wait before the capture (default `0`). |
+| `--press KEY` | Key to press before the capture; repeat it for several. `--press m` shows the single rendering of a demo with a rendering switch. |
 | `--title TEXT` | Title drawn in the window frame of the SVG. |
 
 ## Where to put the files: `artifacts/`

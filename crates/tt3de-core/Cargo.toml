@@ -4,7 +4,7 @@ version = "1.1.0"
 edition = "2021"
 description = "Pure Rust rendering core for the Tiny Textual 3D Engine"
 readme = "README.md"
-repository = "https://github.com/fanff/tt3de"
+repository = "https://gitea.home.glhfgg.info/botbot/tt3de"
 keywords = ["terminal", "rendering", "graphics"]
 categories = ["graphics", "rendering"]
 

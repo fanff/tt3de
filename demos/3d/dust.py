@@ -7,9 +7,8 @@ toward its mean color with distance (it has no mipmaps, so far walls would
 otherwise turn into noise) and fades to haze. A sphere around the camera draws
 the sky with the same haze color at the horizon.
 
-Press ``m`` to switch between "double" rendering (half block, two colors per
-cell) and "simple" rendering (full block, one color per cell). Both versions of
-every material are built at start; the switch only changes material ids.
+Press ``m`` (or click the overlay) to compare "double" rendering (half block, two
+colors per cell) with "single" rendering (full block, one color per cell).
 
 Run:
     uv run python demos/3d/dust.py
@@ -23,7 +22,6 @@ from time import time
 import png
 from pyglm import glm
 
-from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import (
     Header,
@@ -32,6 +30,7 @@ from textual.widgets import (
 
 from tt3de.obj_loader import load_obj
 from tt3de.prefab3d import Prefab3D
+from tt3de.textual.rendering_switch import DualRenderingView
 from tt3de.textual_widget import TT3DFpsView
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DNode
@@ -61,9 +60,9 @@ SUN_GLOW_COLOR = glm.vec3(1.0, 0.86, 0.60)
 
 # "double" rendering draws each cell with the half block: the shader returns one
 # color for the upper half and one for the lower half, which doubles the vertical
-# resolution. "simple" rendering computes one color per cell (full block).
+# resolution. "single" rendering computes one color per cell (full block).
 GLYPH_DOUBLE = "▀"
-GLYPH_SIMPLE = "█"
+GLYPH_SINGLE = "█"
 
 _SURFACE_HEAD = """
     n: vec3 = -normalize(tt_Normal)
@@ -104,7 +103,7 @@ def dust_surface(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, in
 """
 )
 
-SURFACE_SIMPLE_SRC = (
+SURFACE_SINGLE_SRC = (
     """
 def dust_surface(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:"""
     + _SURFACE_HEAD
@@ -117,7 +116,7 @@ def dust_surface(tt_TexCoord0: vec2) -> tuple[vec4, vec4, int]:"""
 
 # The terminal output keeps 4 bits per channel, so the sky gradient is dithered
 # by at most one color step: over the columns and the two halves of a cell in
-# double rendering, over a checkerboard of cells in simple rendering.
+# double rendering, over a checkerboard of cells in single rendering.
 _SKY_HEAD = """
 def dust_sky(tt_FragPos: vec2) -> tuple[vec4, vec4, int]:
     # column and row of the cell (the engine does not fill tt_FragCoord)
@@ -147,7 +146,7 @@ SKY_DOUBLE_SRC = (
 """
 )
 
-SKY_SIMPLE_SRC = (
+SKY_SINGLE_SRC = (
     _SKY_HEAD
     + """
     px: float = mod(col + row, 2.0)
@@ -157,11 +156,6 @@ SKY_SIMPLE_SRC = (
     return (rgb, rgb, 0)
 """
 )
-
-
-def rendering_label(double: bool) -> str:
-    name = "double (half block)" if double else "simple (full block)"
-    return f"rendering: {name} - m to switch"
 
 
 def mean_texture_color(png_path: str) -> glm.vec3:
@@ -220,10 +214,7 @@ def ensure_dust_assets() -> Path:
     return _DUST_OBJ
 
 
-class GLMTester(TT3DFpsView):
-    # Rendering used at start; press "m" to switch while the demo runs.
-    DOUBLE_RENDERING = True
-
+class GLMTester(DualRenderingView, TT3DFpsView):
     def __init__(self):
         super().__init__(
             vertex_buffer_size=4096 * 20,
@@ -234,17 +225,17 @@ class GLMTester(TT3DFpsView):
             use_left_hand_perspective=False,
         )
 
-    def add_shader_pair(self, simple_src, double_src, entry, variants):
-        """Add the simple and the double version of one shader.
+    def add_shader_pair(self, double_src, single_src, entry, variants):
+        """Add the double and the single version of one shader.
 
         ``variants`` is a list of uniform dictionaries; each one gives a
-        ``(simple_id, double_id)`` pair of material ids. Each source is compiled
+        ``(double_id, single_id)`` pair of material ids. Each source is compiled
         once and shared by all its variants.
         """
         types = {name: type(value) for name, value in variants[0].items()}
         types[GLOBAL_VAR_TT_RESOLUTION] = glm.vec2
         ids = []
-        for src, glyph in ((simple_src, GLYPH_SIMPLE), (double_src, GLYPH_DOUBLE)):
+        for src, glyph in ((double_src, GLYPH_DOUBLE), (single_src, GLYPH_SINGLE)):
             bytecode, reg_template = all_passes_compilation(src, entry, types)
             ids.append([])
             for uniforms in variants:
@@ -264,19 +255,10 @@ class GLMTester(TT3DFpsView):
                         )
                     )
                 )
-        return list(zip(*ids))
-
-    def set_double_rendering(self, double: bool) -> None:
-        """Switch every mesh between its simple and its double material."""
-        self.double_rendering = double
-        for node, simple_id, double_id in self.switchable:
-            node.set_material_id(double_id if double else simple_id)
-
-    async def on_event(self, event: events.Event):
-        if isinstance(event, events.Key) and event.key == "m":
-            self.set_double_rendering(not self.double_rendering)
-            self.app.sub_title = rendering_label(self.double_rendering)
-        await super().on_event(event)
+        pairs = list(zip(*ids))
+        for double_id, single_id in pairs:
+            self.add_rendering_pair(double_id, single_id)
+        return pairs
 
     def initialize(self):
         self.camera.set_projectioninfo(dist_min=CAM_NEAR, dist_max=CAM_FAR)
@@ -305,12 +287,12 @@ class GLMTester(TT3DFpsView):
 
         polys = load_obj(obj_file, self.rc.texture_buffer, self.rc.material_buffer)
 
-        # one simple and one double shader material per level texture, replacing
+        # one double and one single shader material per level texture, replacing
         # the unlit materials created by the loader
         texture_dir = os.path.dirname(obj_file)
         surface_ids = self.add_shader_pair(
-            SURFACE_SIMPLE_SRC,
             SURFACE_DOUBLE_SRC,
+            SURFACE_SINGLE_SRC,
             "dust_surface",
             [
                 {
@@ -323,18 +305,11 @@ class GLMTester(TT3DFpsView):
                 for obj_material in polys.materials
             ],
         )
-        # (node, simple material id, double material id) for every mesh
-        self.switchable = []
-        ids_by_double = {}
-        for obj_material, (simple_id, double_id) in zip(polys.materials, surface_ids):
+        for obj_material, (double_id, _single_id) in zip(polys.materials, surface_ids):
             obj_material.material_index = double_id
-            ids_by_double[double_id] = simple_id
 
         for poly in polys.all_polygons(True):
             self.root3Dnode.add_child(poly)
-            self.switchable.append(
-                (poly, ids_by_double[poly.material_id], poly.material_id)
-            )
 
         self.root3Dnode.local_transform = glm.rotate(
             math.radians(90), glm.vec3(-1, 0, 0)
@@ -343,9 +318,9 @@ class GLMTester(TT3DFpsView):
         self.rc.append_root(self.root3Dnode)
 
         # sky: a sphere seen from the inside, kept centered on the camera
-        ((sky_simple_id, sky_double_id),) = self.add_shader_pair(
-            SKY_SIMPLE_SRC,
+        (self.sky_material_ids,) = self.add_shader_pair(
             SKY_DOUBLE_SRC,
+            SKY_SINGLE_SRC,
             "dust_sky",
             [
                 {
@@ -356,13 +331,9 @@ class GLMTester(TT3DFpsView):
             ],
         )
         self.sky = Prefab3D.latlong_uv_sphere(SKY_RADIUS, stacks=18, slices=36)
-        self.sky.material_id = sky_double_id
+        self.sky.material_id = self.sky_material_ids[0]
         self.sky.flipped_normals = True
         self.rc.append_root(self.sky)
-        self.switchable.append((self.sky, sky_simple_id, sky_double_id))
-        self.sky_material_ids = (sky_simple_id, sky_double_id)
-
-        self.set_double_rendering(self.DOUBLE_RENDERING)
 
         # setup a time reference, to avoid trigonometry issues
         self.reftime = time()
@@ -406,9 +377,6 @@ class Demo3dView(App):
     def compose(self) -> ComposeResult:
         yield Header()
         yield Content()
-
-    def on_mount(self) -> None:
-        self.sub_title = rendering_label(GLMTester.DOUBLE_RENDERING)
 
 
 if __name__ == "__main__":
