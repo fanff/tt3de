@@ -3,72 +3,22 @@
 
 from __future__ import annotations
 
-import asyncio
-import importlib.util
-import sys
-from pathlib import Path
-
 import pytest
-from textual.app import App
 
-import tt3de.textual_standalone as standalone
+from tests.tt3de.demo_harness import load_demo, picture
+from tests.tt3de.demo_harness import play as play_demo
 
-PATH = Path(__file__).resolve().parents[2] / "demos" / "3d" / "glyph_lens.py"
-DT = 1 / 24
 W, H = 100, 36
 
 
 @pytest.fixture(scope="module")
 def demo():
-    spec = importlib.util.spec_from_file_location("glyph_lens_under_test", PATH)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    yield module
-    del sys.modules[spec.name]
-
-
-class Clock:
-    now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
+    return load_demo("3d/glyph_lens")
 
 
 @pytest.fixture
 def play(demo, monkeypatch):
-    """Run ``scenario(pilot, view, step)`` on a mounted view with a simulated clock."""
-    clock = Clock()
-    monkeypatch.setattr(standalone, "time", clock)
-
-    def run(scenario):
-        async def main():
-            class Host(App):
-                def compose(self):
-                    yield demo.GlyphLens()
-
-            app = Host()
-            async with app.run_test(size=(W, H)) as pilot:
-                view = app.query_one(demo.GlyphLens)
-                view.focus()
-
-                def step(seconds: float = DT) -> None:
-                    for _ in range(max(1, round(seconds / DT))):
-                        clock.now += DT
-                        view.update_frame()
-                        view.last_frame_time = clock.now
-
-                step()
-                await scenario(pilot, view, step)
-
-        asyncio.run(main())
-
-    return run
-
-
-def picture(view) -> list:
-    buffer = view.rc.drawing_buffer
-    return [buffer.get_canvas_cell(r, c) for r in range(H) for c in range(W)]
+    return lambda scenario: play_demo(monkeypatch, demo.GlyphLens, scenario, (W, H))
 
 
 def test_a_letter_shows_in_its_style_only(demo, play):
