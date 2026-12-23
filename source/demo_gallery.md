@@ -39,6 +39,7 @@ a scene that already exists.
 | `2d/dungeon_torch.py` | A roguelike map lit by the torch you carry: walls and pillars cast shadows, a click moves a second light, doors open, explored places stay dimly drawn, the torch burns down; the hero walks alone until the first key | TTSL, map in a texture (`tt_texel`), shadows of two lights walked in the shader, look table (tile, light) to (glyph, color), `update_texture` for doors and explored cells, map and table changed through `int` uniforms, nodes added and removed at run time, `draw_text`, `on_event` (keys and mouse) | none |
 | `2d/aquarium.py` | ASCII fish typed in the source swim, turn and pass in front of each other; a click drops food, `space` lowers a hook, `s` calls the shark | TTSL, text stored in a texture (alpha = glyph), twenty sprites composed in one shader from uniform arrays, see-through spaces, bodies filled from the outline, a quad sprite and a line on the transparent pass, nodes added and removed at run time, `on_event` (keys and mouse) | none |
 | `2d/glyph_rain.py` | Falling characters that develop a picture or decode a text, then wash it away; the mouse is a lens through the rain, `space` goes to the next page, `c` and `m` change the characters and the tones | TTSL, glyph computed from families that sit side by side in the glyph table, tone ramp and text read from textures (`add_text_texture`, `tt_texel`), pages changed through `int` uniforms, `tt_Resolution`, 7-bit color, `on_event` (keys and mouse) | none |
+| `2d/pipes.py` | Pipes grow, turn and fill the screen; the shader works out each corner from the neighbor cells; `g` switches between ASCII and box-drawing characters, `p` runs water, scroll below zero shrinks the pipes | TTSL, junction table (16 glyphs per character set), neighbor cells read with `tt_texel` in a loop, `int` arithmetic, a layout texture replaced with `update_texture`, `on_event` (keys and mouse) | none |
 
 ## 3D
 
@@ -86,7 +87,7 @@ a scene that already exists.
 | Lights | `3d/ttsl_lighting.py`, then `3d/ttsl_planet.py`; `3d/crystal_cave.py` to move them yourself |
 | Twice the vertical resolution | `3d/ttsl_texture_half_block_cube.py` |
 | Single against double rendering, live | `3d/neon_drive.py`, or any 3D half block demo (switch with `m`) |
-| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `2d/glyph_rain.py` (computed), `3d/glyph_lens.py` (from a texture) |
+| The shader choosing the glyph | `2d/concentric_waves.py`, `2d/lava_lamp.py`, `2d/fireworks.py`, `3d/ttsl_fog_glyph_shadows.py`, `2d/wind_map.py` (from a table), `2d/glyph_rain.py` (computed), `3d/glyph_lens.py` (from a texture), `2d/pipes.py` (from the neighbor cells) |
 | Text over the scene, a footer, a small game | `3d/glyph_lens.py`, `3d/cipher_cube.py`, `3d/deep_tank.py`, `3d/popup_book.py`, `2d/dungeon_torch.py` |
 | Hand-drawn ASCII sprites in 3D | `3d/deep_tank.py`, `3d/popup_book.py` |
 | Smooth shading on a coarse mesh | `3d/glyph_lens.py` (normals in a texture), `3d/ringed_planet.py` |
