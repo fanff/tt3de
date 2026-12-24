@@ -74,7 +74,7 @@ Records **one demo** as a compressed video and a GIF, without displaying it. The
 
 ```text
 uv run python scripts/dev_demo_video.py demos/3d/ttsl_planet.py
-uv run python scripts/dev_demo_video.py 3d/neon_drive --seconds 12 --size 100x30
+uv run python scripts/dev_demo_video.py 3d/neon_drive --seconds 12 --resolution 200x85
 uv run python scripts/dev_demo_video.py 2d/lava_lamp --press space --press 4:g
 uv run python scripts/dev_demo_video.py 3d/cryptex --overlays --out-dir source/_static/videos
 ```
@@ -87,7 +87,7 @@ Things to know:
 
 - **`ffmpeg` is required** (with `libx264`), and a monospace font on the system (`--font` to choose it). No Python dependency is added: the frames are drawn with Pillow.
 - **20 FPS, simulated time**: frame *N* is at scene time `N / fps`, so the clip plays at the right speed however long a frame takes to render.
-- **The picture is `--size` cells of `--cell` pixels** (default `120x40` cells of `8x16` pixels, so 960x640). Nothing is scaled.
+- **The picture is `--resolution` cells of `--cell` pixels** (default `120x40` columns x rows of `8x16` pixels, so 960x640; `--resolution 200x85` gives 1600x1360). Nothing is scaled.
 - **Widgets a view lays over its picture** (footer, rendering switch) are hidden; `--overlays` keeps them.
 - A lossless master (`artifacts/<name>.master.mkv`) is written first and both files are made from it; `--keep-master` keeps it.
 - The GIF is much larger than the MP4 (a few MB against a few hundred KB for 10 seconds). `--gif-fps 10` and `--gif-width 640` reduce it.

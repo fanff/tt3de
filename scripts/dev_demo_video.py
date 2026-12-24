@@ -19,7 +19,7 @@ Three steps, the last two done by ``ffmpeg``:
 Examples (repo root):
 
     uv run python scripts/dev_demo_video.py demos/3d/ttsl_planet.py
-    uv run python scripts/dev_demo_video.py 3d/neon_drive --seconds 12 --size 100x30
+    uv run python scripts/dev_demo_video.py 3d/neon_drive --seconds 12 --resolution 200x85
     uv run python scripts/dev_demo_video.py 2d/lava_lamp --press space --press 4:g
     uv run python scripts/dev_demo_video.py 3d/cryptex --overlays --out-dir source/_static/videos
 
@@ -625,11 +625,14 @@ def main(argv: list[str] | None = None) -> int:
         help="File name without extension (default: the demo's, as in 3d_lantern_lake).",
     )
     parser.add_argument(
+        "--resolution",
         "--size",
+        dest="size",
         type=parse_size,
         default=(120, 40),
         metavar="COLSxROWS",
-        help="Headless terminal size, in cells (default 120x40).",
+        help="Resolution the demo is rendered at: columns x rows of the headless "
+        "terminal, as in 200x85 (default 120x40). --size is the same option.",
     )
     parser.add_argument(
         "--cell",

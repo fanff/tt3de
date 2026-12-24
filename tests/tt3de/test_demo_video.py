@@ -122,7 +122,7 @@ def test_records_a_demo_as_mp4_and_gif(video, atlas, tmp_path, monkeypatch, caps
     monkeypatch.delenv("NO_COLOR", raising=False)
 
     args = ["2d/anim_points", "--out-dir", str(tmp_path), "--name", "clip"]
-    args += ["--size", "40x12", "--seconds", "0.5", "--start", "0.25"]
+    args += ["--resolution", "40x12", "--seconds", "0.5", "--start", "0.25"]
     args += ["--press", "0.3:space"]
     assert video.main(args) == 0
 

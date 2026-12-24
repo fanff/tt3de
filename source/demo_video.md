@@ -27,7 +27,7 @@ From the repository root:
 
 ```bash
 uv run python scripts/dev_demo_video.py demos/3d/ttsl_planet.py
-uv run python scripts/dev_demo_video.py 3d/neon_drive --seconds 12 --size 100x30
+uv run python scripts/dev_demo_video.py 3d/neon_drive --seconds 12 --resolution 200x85
 uv run python scripts/dev_demo_video.py 2d/lava_lamp --press space --press 4:g
 uv run python scripts/dev_demo_video.py 3d/cryptex --overlays --out-dir source/_static/videos
 ```
@@ -44,7 +44,7 @@ The first example writes `artifacts/3d_ttsl_planet.mp4` and
 |--------|---------|
 | `--out-dir DIR` | Folder for the two files (default `artifacts/`). |
 | `--name NAME` | File name without extension (default: folder and name of the demo, as in `3d_ttsl_planet`). |
-| `--size COLSxROWS` | Size of the headless terminal, in cells (default `120x40`). |
+| `--resolution COLSxROWS` | Resolution the demo is rendered at: columns x rows of the headless terminal, as in `200x85` (default `120x40`). `--size` is the same option. |
 | `--cell WxH` | Pixels of one cell (default `8x16`). |
 | `--fps N` | Frames per second (default `20`). |
 | `--seconds S` | Length of the recording, in seconds of scene time (default `10`). |
@@ -63,7 +63,7 @@ The first example writes `artifacts/3d_ttsl_planet.mp4` and
 ## How it works
 
 1. **Recording.** The demo is mounted alone in a headless Textual terminal of
-   `--size` cells. The script calls the hooks of the view and the render
+   `--resolution` cells. The script calls the hooks of the view and the render
    context directly, one frame after the other, then asks Textual for the
    content of the screen and draws it as a picture: each cell is a rectangle of
    `--cell` pixels with its two colors and its character.
@@ -87,7 +87,8 @@ edges of the cells stay sharp.
 - For a larger or smaller picture of the same scene, change `--cell` (`10x20`,
   `6x12`). Keep the height at twice the width, which is the shape of a cell in
   most terminals.
-- For more or less detail in the scene, change `--size`.
+- For more or less detail in the scene, change `--resolution`: `200x85` gives
+  200 columns and 85 rows, so 1600 by 1360 pixels with the default cell.
 
 H.264 needs an even width and height. If `columns x cell width` or
 `rows x cell height` is odd, the MP4 gets one black line of padding on that
