@@ -36,6 +36,16 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_RESOLUTION, all_passes_compilation
 
+DEMO_TAGS = (
+    "scene",
+    "interactive",
+    "ttsl",
+    "half-block",
+    "lights",
+    "textures",
+    "assets",
+)
+
 _DEMO_DIR = Path(__file__).resolve().parent
 _DUST_URL = (
     "https://models.spriters-resource.com/media/assets/308/310948.zip"

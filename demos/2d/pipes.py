@@ -32,6 +32,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures")
+
 # Glyph for each group of joined sides: north 1, east 2, south 4, west 8.
 ASCII = " |-+||++-+-+++++"
 ASCII_FULL = " H=#HH##=#=#####"

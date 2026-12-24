@@ -29,6 +29,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "ttsl", "glyphs", "half-block", "lights", "transparency")
+
 # Garland bulb colors: red, amber, blue, pink, green.
 BULBS = [(1, 0.25, 0.2), (1, 0.75, 0.2), (0.3, 0.6, 1), (1, 0.3, 0.8), (0.3, 1, 0.5)]
 STAR = len(BULBS)  # light slot of the star, after the bulbs

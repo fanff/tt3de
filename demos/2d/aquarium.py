@@ -38,6 +38,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DNode, TT2DPoints, TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures", "transparency")
+
 # Drawings look to the right; the other direction is made by code. Two frames each, for
 # the tail. Spaces enclosed by the outline are the body, the others are water.
 SPECIES = [

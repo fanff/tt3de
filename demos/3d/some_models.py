@@ -29,6 +29,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.tt3de import toglyphmethod
 
+DEMO_TAGS = ("basics", "interactive", "half-block", "textures", "assets")
+
 
 class GLMTester(DualRenderingView):
     use_native_python = False

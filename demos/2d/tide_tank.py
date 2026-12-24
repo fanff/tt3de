@@ -38,6 +38,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DUnitSquare
 from tt3de.ttsl.compiler import all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures", "text")
+
 STEP = 1.0 / 24.0  # the water moves in fixed steps, so a given time is always the same
 MAX_STEPS = 2000  # after a jump of the clock, older steps are skipped
 SUB_STEPS = 2

@@ -37,6 +37,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures")
+
 # Characters that follow each other in the glyph table.
 DIGITS, LOWER, UPPER = (
     "0123456789",

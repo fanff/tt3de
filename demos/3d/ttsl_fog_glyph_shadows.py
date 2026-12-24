@@ -36,6 +36,8 @@ from tt3de.ttsl.compiler import (
     shader_py_frag_depth_clip_kwargs,
 )
 
+DEMO_TAGS = ("basics", "ttsl", "glyphs")
+
 CAM_NEAR = 0.1
 CAM_FAR = 100.0
 

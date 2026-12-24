@@ -9,14 +9,73 @@ uv run python demos/all.py
 
 Run from the repository root: demos that load files look for `models/` there.
 
+The launcher shows each demo with its title, a one-line summary and its
+[tags](#tags). Type in the search box (`/`) to filter by name, description or
+tag. Click a tag, or press `t`, move with the arrows and press `space`: only the
+demos that carry every selected tag stay. `Enter` runs the highlighted demo,
+`Escape` comes back to the menu, or clears the filters.
+
+```bash
+uv run python demos/all.py --tag game --tag 3d   # start with tags selected
+uv run python demos/all.py --list --tag lights   # print the matching demos, no menu
+```
+
 The 3D demos that draw two colors per cell (`▀`, *double* rendering) carry a
 switch at the bottom left: click it or press `m` to compare with *single*
 rendering (`█`, one color per cell). It shows the time a frame takes in each
 mode. A new demo gets it by deriving from `DualRenderingView`; `3d/neon_drive.py`
 is the example to copy, and `3d/ttsl_texture_cube_modes.py` has its own buttons.
 
-When you add a demo, add a row here. Look at this page first, to avoid writing
-a scene that already exists.
+When you add a demo, add a row here and give the file its [tags](#tags). Look at
+this page first, to avoid writing a scene that already exists.
+
+## Tags
+
+A demo describes itself; the launcher reads this from the source text, and
+imports the file only when you run it:
+
+```python
+"""Lava lamp: blobs of wax that rise, merge and split in a glowing liquid.
+
+- **space**: next palette;
+- **g**: switch between color and glyphs.
+"""
+
+from tt3de.textual_standalone import TT3DViewStandAlone
+
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "half-block")
+```
+
+- The first line of the docstring is `Title: summary`. Without a `:`, the file
+  name is the title. The rest of the docstring is shown in the details pane:
+  put the keys and the mouse actions there.
+- `DEMO_TAGS` is a tuple of strings at module level, written as a literal (the
+  launcher does not run the file to read it).
+- The folder gives the first tag, `2d` or `3d`: do not write it.
+
+Use exactly one of the three *kind* tags, then every other tag that applies:
+
+| Tag | Group | Meaning |
+|-----|-------|---------|
+| `2d`, `3d` | dimension | The folder of the demo (automatic) |
+| `basics` | kind | Small, one feature at a time: read these first |
+| `scene` | kind | A complete scene to watch or to play with |
+| `game` | kind | Rules, a goal and a way to lose or win |
+| `interactive` | input | Reacts to the mouse or to the keyboard |
+| `ttsl` | technique | A TTSL shader written in the demo |
+| `glyphs` | technique | Characters carry the picture, not only colored blocks |
+| `half-block` | technique | Two colors per cell with the half block `▀` |
+| `lights` | technique | Lights from the `LightBuffer` |
+| `textures` | technique | A texture, loaded from a file or made in code |
+| `transparency` | technique | Shapes drawn over the scene in the transparent pass |
+| `text` | technique | Text written over the picture with `draw_text` |
+| `assets` | technique | Needs files from `models/` (or a download) |
+
+The list of tags is `TAG_GROUPS` in `demos/all.py`. A test
+(`tests/tt3de/test_demo_launcher.py`) fails when a demo has no docstring, no
+kind tag, or a tag that is not in this list. To add a tag, add it to
+`TAG_GROUPS` and to this table; a tag is worth adding when at least three demos
+can carry it.
 
 ## 2D
 
@@ -84,7 +143,7 @@ a scene that already exists.
 
 | File | What it is |
 |------|------------|
-| `demos/all.py` | Launcher: lists every demo above and shows the frame rate while one runs |
+| `demos/all.py` | Launcher: lists every demo above, filters them by [tag](#tags) or by words, and shows the frame rate while one runs |
 | `demos/ttsl.py` | TTSL explorer: edit a shader, see the compiler output and a live preview |
 
 ## Which demo shows...

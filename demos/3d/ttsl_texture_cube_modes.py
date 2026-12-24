@@ -34,6 +34,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import all_passes_compilation
 
+DEMO_TAGS = ("basics", "interactive", "ttsl", "half-block", "textures", "assets")
+
 CUBE_SCALE = 3.05
 SHADER_UNIFORM_TEXIDX = "u_TextureIndex"
 

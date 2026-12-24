@@ -30,6 +30,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_2dnodes import TT2DNode, TT2DPoints, TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "half-block", "transparency")
+
 MIN_BIRDS, START_BIRDS, MAX_BIRDS, SCROLL_STEP = 50, 150, 250, 10
 GOLDEN = 0.618034  # golden-ratio steps spread values evenly, without a random state
 

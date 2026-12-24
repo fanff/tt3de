@@ -37,6 +37,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DLines, TT2DPoints, TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "half-block", "transparency")
+
 RING = 0.94  # radius of the big wheel; 1.0 touches the edge of the view
 LOBES_MIN, LOBES_MAX = 3, 12
 PEN_MIN, PEN_MAX = 2, 10  # pen offset, in tenths of the small wheel radius

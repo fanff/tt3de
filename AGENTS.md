@@ -34,6 +34,7 @@ PYTHONPATH=. uv run pytest <test-path-or-args>
 ## Demos
 
 - Demos live under `demos/2d/` and `demos/3d/`; `demos/all.py` lists and hosts them. A demo file exposes exactly one `TT3DViewStandAlone` subclass, or a `build_demo_widget()` factory.
+- **A demo describes itself** for the launcher: a docstring whose first line is `Title: summary`, and a module-level `DEMO_TAGS = ("scene", "ttsl", ...)` with exactly one of `basics` / `scene` / `game` plus the technique tags that apply. The tags and their meaning: [`source/demo_gallery.md`](source/demo_gallery.md#tags). `uv run python demos/all.py --list` prints every demo with its tags.
 - **Check performance when you add or change a demo**: run the headless benchmark and compare the result before and after your change.
 
 ```bash

@@ -34,6 +34,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "ttsl", "glyphs", "half-block", "lights")
+
 # The head runs once per cell, the body once per sample: ``@`` is the sample index.
 SHADER_HEAD = dedent(
     """

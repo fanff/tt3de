@@ -62,7 +62,8 @@ To set up a development version of this engine:
     PYTHONPATH=python uv run python demos/3d/some_models.py
     ```
 
-    Browse every ``demos/2d`` and ``demos/3d`` script from one Textual menu:
+    Browse every ``demos/2d`` and ``demos/3d`` script from one Textual menu, and
+    filter them by tag (``game``, ``basics``, ``lights``...) or by words:
 
     ```bash
     uv run python demos/all.py

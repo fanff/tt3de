@@ -35,6 +35,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_2dnodes import TT2DNode, TT2DPolygon
 from tt3de.ttsl.compiler import all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "half-block", "transparency")
+
 MODULE = 0.05  # pitch diameter / teeth: two gears mesh only if they share it
 RECESS = "0.045, 0.05, 0.065"  # color of the plate under the gears
 BRASS, COPPER, STEEL = (0.95, 0.70, 0.28), (0.90, 0.47, 0.27), (0.68, 0.76, 0.86)

@@ -32,6 +32,8 @@ from tt3de.ttsl.compiler import (
     all_passes_compilation,
 )
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "half-block")
+
 # Each palette: liquid at the top, liquid at the bottom, wax, wax near the bulb.
 PALETTES = [
     ((0.09, 0.02, 0.20), (0.40, 0.09, 0.42), (0.90, 0.22, 0.04), (1.0, 0.72, 0.20)),

@@ -32,6 +32,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "ttsl", "half-block", "lights", "transparency")
+
 PLANET_RADIUS, MOON_RADIUS, RING_RADIUS = 3.0, 0.55, 7.0
 SUN_DIR = glm.normalize(glm.vec3(0.80, 0.30, -0.45))
 TILT = glm.rotate(glm.radians(-14.0), glm.vec3(0, 0, 1))  # axis of the whole system

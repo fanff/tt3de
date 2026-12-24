@@ -35,6 +35,16 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DPoint
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = (
+    "scene",
+    "interactive",
+    "ttsl",
+    "glyphs",
+    "half-block",
+    "lights",
+    "transparency",
+)
+
 WISP = (0.75, 0.85, 1.0)
 EMBERS = [(1.0, 0.55, 0.15), (1.0, 0.2, 0.7), (0.2, 1.0, 0.6)]  # amber, pink, green
 TINTS = [(0.35, 0.75, 1.0), (0.8, 0.4, 1.0), (0.4, 1.0, 0.75), (1.0, 0.5, 0.7)]

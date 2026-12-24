@@ -40,6 +40,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DNode, TT2DPoints, TT2DUnitSquare
 from tt3de.ttsl.compiler import all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures", "transparency")
+
 # Positions are in cell widths, x to the right and y down. A cell is twice as high as
 # it is wide, so y is twice the row, and a whirl is round on the screen.
 DRIFT = 0.6  # the steady wind, to the right
