@@ -93,3 +93,6 @@ inkscape artifacts/planet.svg --export-type=png
 
 The capture does not measure speed. For frame times, use
 [the benchmark](demo_benchmark.md).
+
+For a clip instead of one frame, as an MP4 and a GIF, use
+[the recorder](demo_video.md).
