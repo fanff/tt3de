@@ -37,6 +37,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "half-block", "textures", "transparency")
+
 MODES = (ViewportScaleMode.FIT, ViewportScaleMode.FILL, ViewportScaleMode.STRETCH)
 HORIZON = 0.04  # height of the horizon on the screen (-1 bottom, 1 top)
 ZOOM_MIN, ZOOM_MAX = 0.55, 3.6

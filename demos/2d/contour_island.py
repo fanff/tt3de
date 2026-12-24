@@ -38,6 +38,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DUnitSquare
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures", "text")
+
 # Glyph for each group of high corners: top left 1, top right 2, bottom left 4, right 8.
 # Two rows per set: the lines, then the coast.
 LINE_SETS = [

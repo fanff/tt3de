@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+"""Animated points: three points, one of them moving with ``update_step``."""
 
 from pyglm import glm
 from textual.widgets import (
@@ -10,6 +11,8 @@ from tt3de.points import Point3D
 from tt3de.textual.debugged_view import DebuggedView
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt_2dnodes import TT2DNode, TT2DPoints
+
+DEMO_TAGS = ("basics",)
 
 
 class DemoContent(TT3DViewStandAlone):

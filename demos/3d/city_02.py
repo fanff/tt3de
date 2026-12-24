@@ -24,6 +24,8 @@ from tt3de.textual_widget import TT3DFpsView
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.tt3de import toglyphmethod
 
+DEMO_TAGS = ("basics", "interactive", "half-block", "textures", "assets")
+
 
 class GLMTester(DualRenderingView, TT3DFpsView):
     def __init__(self, *args, **kwargs):

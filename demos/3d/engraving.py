@@ -38,6 +38,8 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_3dnodes import TT3DPolygon
 from tt3de.ttsl.compiler import all_passes_compilation
 
+DEMO_TAGS = ("scene", "interactive", "ttsl", "glyphs", "textures", "text")
+
 # --- Shaders -------------------------------------------------------------------------
 
 DEPTHS = 16  # steps of color; the paper is 0 and the shape goes from 4 to 16

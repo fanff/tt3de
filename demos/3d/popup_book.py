@@ -44,6 +44,16 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DPolygon
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = (
+    "scene",
+    "interactive",
+    "ttsl",
+    "glyphs",
+    "textures",
+    "transparency",
+    "text",
+)
+
 # --- Shaders -------------------------------------------------------------------------
 
 PAGE_SRC = """

@@ -39,6 +39,16 @@ from tt3de.tt3de import (  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DNode, TT2DPoints, TT2DUnitSquare
 from tt3de.ttsl.compiler import all_passes_compilation
 
+DEMO_TAGS = (
+    "game",
+    "interactive",
+    "ttsl",
+    "glyphs",
+    "textures",
+    "transparency",
+    "text",
+)
+
 MAPS = 6
 MAP_W, MAP_H = 240, 110  # in cells; a texture can go up to 256 x 256
 MAX_ROOMS, GEMS, OILS = 34, 24, 14

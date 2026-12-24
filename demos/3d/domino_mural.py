@@ -45,6 +45,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DPolygon
 from tt3de.ttsl.compiler import GLOBAL_VAR_TT_TIME, all_passes_compilation
 
+DEMO_TAGS = ("game", "interactive", "ttsl", "glyphs", "textures", "text")
+
 COLS, ROWS = 20, 9
 TILE_W, TILE_H = 4, 3  # characters of the picture on one domino
 ART_W, ART_H = COLS * TILE_W, ROWS * TILE_H

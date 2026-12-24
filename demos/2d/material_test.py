@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+"""Material test: lines, a polygon and squares with the default materials."""
 
 from pyglm import glm
 from textual.widgets import (
@@ -12,6 +13,8 @@ from tt3de.textual_standalone import TT3DViewStandAlone
 
 from tt3de.tt3de import materials
 from tt3de.tt_2dnodes import TT2DLines, TT2DNode, TT2DPolygon, TT2DUnitSquare
+
+DEMO_TAGS = ("basics",)
 
 
 class DemoContent(TT3DViewStandAlone):

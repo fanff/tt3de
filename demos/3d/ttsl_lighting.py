@@ -23,6 +23,8 @@ from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportM
 from tt3de.tt_3dnodes import TT3DNode
 from tt3de.ttsl.compiler import RegisterSettings, all_passes_compilation
 
+DEMO_TAGS = ("basics", "ttsl", "lights")
+
 CAM_NEAR = 0.1
 CAM_FAR = 100.0
 SPIN_SPEED = 0.45
