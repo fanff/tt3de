@@ -411,6 +411,8 @@ each frame. No ``*_reg`` field and no call per material:
   before each frame. With your own loop around a ``RustRenderContext``, call
   ``rc.set_clock(time)`` once per frame before ``rc.render(camera)``;
   ``delta_time`` and ``frame`` are computed when they are not given.
+- A shader added while the scene runs (an effect that starts) is drawn with
+  the clock of the current frame from its first frame.
 - The name must still be in the ``globals_dict`` given to
   ``all_passes_compilation``, as for any uniform.
 - **A material on its own clock**: ``material_buffer.set_shader_time(material, t)``
@@ -441,9 +443,10 @@ animation, a tint, a flash when an enemy is hit. Give that value to the node:
   the same types as for ``set_shader_uniform``.
 - The other nodes keep the value of the material. **The value of a node always
   comes first**, before the value of the material and before a global value.
-- It can be called before the node is added to the scene. The value follows the
-  node when ``set_material_id`` gives it another material, and it is forgotten
-  when the node is removed.
+- It can be called before the node is added to the scene, and the value
+  follows the node when ``set_material_id`` gives it another material.
+- A node that is removed keeps its values, and has them again when it is added
+  back. The node that takes its place in the buffers does not get them.
 - ``node.get_uniform(name)`` returns the value of the node, or ``None`` when
   the node uses the value of the material. ``node.clear_uniform()`` without a
   name removes all the values of the node.
@@ -790,6 +793,7 @@ Core classes
 
 - ``TT3DNode``: 3D scene graph container
 - ``Prefab3D``: helper constructors for test geometry (triangle, square, gizmos, circle, cube, lat-long sphere)
+- ``TT3DSprite``: a picture on one quad that faces the camera (see `A sprite on one quad`_)
 - ``fast_load(...)``: loads meshes/textures from files
 
 Adding primitive meshes

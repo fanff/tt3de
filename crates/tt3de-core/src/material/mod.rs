@@ -41,6 +41,11 @@ pub struct MaterialBuffer {
     /// Uniforms given to every shader that declares them: see
     /// [`MaterialBuffer::set_global_uniform`].
     globals: Vec<(String, UniformValue)>,
+    /// Last clock given by [`MaterialBuffer::set_clock`], for the shaders added later.
+    clock: Option<(f32, f32, u32)>,
+    /// Last clip distances given by [`MaterialBuffer::set_camera_clip`], for the shaders
+    /// added later.
+    camera_clip: Option<(f32, f32)>,
 }
 
 impl MaterialBuffer {
@@ -51,6 +56,8 @@ impl MaterialBuffer {
             current_size: 0,
             mats,
             globals: Vec::new(),
+            clock: None,
+            camera_clip: None,
         }
     }
     pub fn clear(&mut self) {
@@ -63,6 +70,14 @@ impl MaterialBuffer {
         if let Material::Shader(shader) = &mut mat {
             for (name, value) in &self.globals {
                 let _ = shader.set_uniform(name, *value);
+            }
+            // A shader added in the middle of a frame is drawn with the time of that
+            // frame, not with the value it was compiled with.
+            if let Some((seconds, dt_seconds, frame)) = self.clock {
+                shader.set_clock(seconds, dt_seconds, frame);
+            }
+            if let Some((near, far)) = self.camera_clip {
+                shader.set_camera_clip(near, far);
             }
         }
         self.mats[self.current_size] = mat;
@@ -158,16 +173,20 @@ impl MaterialBuffer {
 
     /// The clock of the frame for every shader: ``tt_Time`` (seconds), ``tt_DeltaTime``
     /// (seconds since the previous frame) and ``tt_Frame``. A shader whose host set one of
-    /// them itself keeps that one (see [`ShaderMaterial::set_clock`]).
+    /// them itself keeps that one (see [`ShaderMaterial::set_clock`]). The shaders added
+    /// later get the same clock when they are added.
     pub fn set_clock(&mut self, seconds: f32, dt_seconds: f32, frame: u32) {
+        self.clock = Some((seconds, dt_seconds, frame));
         for shader in self.shaders_mut() {
             shader.set_clock(seconds, dt_seconds, frame);
         }
     }
 
     /// The clip distances of the camera for every shader: ``tt_Near`` and ``tt_Far`` (see
-    /// [`ShaderMaterial::set_camera_clip`]).
+    /// [`ShaderMaterial::set_camera_clip`]). The shaders added later get the same
+    /// distances when they are added.
     pub fn set_camera_clip(&mut self, near: f32, far: f32) {
+        self.camera_clip = Some((near, far));
         for shader in self.shaders_mut() {
             shader.set_camera_clip(near, far);
         }

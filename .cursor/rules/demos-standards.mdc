@@ -31,7 +31,7 @@ Applies to scripts under `demos/`. General Python rules: [.cursor/rules/python-s
 3. Lifecycle on the standalone widget:
    - **`initialize()`** — camera, materials, scene roots (`RustRenderContext`).
    - **`update_step(delta_time)`** — animation / logic.
-   - **`before_render_step()` / `post_render_step()`** — per-frame hooks (e.g. `tt_Time` via material buffer).
+   - **`before_render_step()` / `post_render_step()`** — per-frame hooks (e.g. uniforms that change every frame; `tt_Time` is fed by the view).
 4. **`if __name__ == "__main__"`**: instantiate `App`, set `app._disable_tooltips = True`, call `app.run()`.
 
 ## Imports
@@ -49,13 +49,13 @@ Compiled TTSL materials (see **Shaders: compile first** above).
 
 1. **`bytecode, reg_settings = all_passes_compilation(SHADER_SRC, "<entry_fn>", globals_dict)`** — include `GLOBAL_VAR_TT_TIME: float` when the shader uses `tt_Time`.
 2. **Reserve material slot 0 for static fill** — same pattern as `demos/2d/ttsl_square.py`: `self.rc.material_buffer.add_static((0, 0, 0), (0, 0, 0), find_glyph_indices_py(" "))` so sentinel / cleared samples do not run TTSL across the full framebuffer.
-3. **`materials.ShaderPy(bytecode, default_glyph=find_glyph_indices_py("█"), register_seed=reg_settings.get_register_list(), ssa_json=reg_settings.ssa_json(), ...)`** — pass `time_f32_reg` when animating time; in `before_render_step`, call `material_buffer.set_shader_time(material_id, float(self.time_since_start()))` when needed. `ssa_json` is required for Cranelift execute.
+3. **`materials.ShaderPy(bytecode, default_glyph=find_glyph_indices_py("█"), register_seed=reg_settings.get_register_list(), ssa_json=reg_settings.ssa_json(), ...)`** — `ssa_json` is required for Cranelift execute. `tt_Time` needs no wiring: the view feeds it to every shader that declares it (no `time_f32_reg`, no `set_shader_time` loop). For a value shared by all the shaders use `self.rc.set_global_uniform(name, value)`; for a value of one object use `node.set_uniform(name, value)`.
 4. Attach the material id to **2D** nodes (`TT2DUnitSquare(..., material_id=...)`) or **3D** meshes (`prefab.material_id = ...`).
 
 ## Scene graph
 
 - **2D**: `TT2DNode()`, children, `self.rc.append_root(...)` (match naming in nearest demo).
-- **3D**: `TT3DNode()`, `Prefab3D` or custom nodes, `self.rc.append_root(...)`.
+- **3D**: `TT3DNode()`, `Prefab3D` or custom nodes, `self.rc.append_root(...)`. For a picture that faces the camera use `TT3DSprite` (or `node.billboard = "upright"` / `"screen"`), not a facing matrix computed in Python.
 - **Transforms**: `pyglm` matrices; update in `update_step` for motion.
 
 ## Textures
@@ -79,6 +79,6 @@ Dual-pane compiler explorer (editor, AST/IR/logs). Prefer **standalone viewer de
 - [ ] Expressive `#` comments where logic is non-obvious
 - [ ] Primary shading via compiled TTSL (`ShaderPy`) when showcasing shader behavior; built-in materials only where appropriate (background / static texturing / sentinel slot)
 - [ ] Slot-0 static material when using `ShaderPy`
-- [ ] Correct `globals_dict` / `set_shader_time` if using `tt_Time`
+- [ ] `tt_Time` in `globals_dict` if the shader reads it (no `set_shader_time` call: the view feeds it)
 - [ ] `app._disable_tooltips = True` in `__main__`
 - [ ] Asset paths stable regardless of cwd (`Path(__file__)`)

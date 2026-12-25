@@ -1484,6 +1484,34 @@ mod tests {
         assert_eq!(shader.input_binding.time_f32_reg, Some(30));
     }
 
+    /// A shader added in the middle of a frame (an effect that starts) is drawn with the
+    /// clock and the camera of that frame.
+    #[test]
+    fn test_a_shader_added_to_the_buffer_gets_the_current_clock_and_clip_distances() {
+        use crate::material::{Material, MaterialBuffer};
+
+        let mut buffer = MaterialBuffer::new(4);
+        // nothing given yet: the shader keeps the values it was compiled with
+        let before = buffer.add_material(Material::Shader(shader_with_engine_uniforms()));
+        buffer.set_clock(12.5, 0.25, 40);
+        buffer.set_camera_clip(0.5, 80.0);
+        let after = buffer.add_material(Material::Shader(shader_with_engine_uniforms()));
+
+        for idx in [before, after] {
+            let Material::Shader(shader) = &buffer.mats[idx] else {
+                panic!("material {idx} is a shader");
+            };
+            assert_eq!(shader.get_uniform("tt_Time"), Some(UniformValue::F32(12.5)));
+            assert_eq!(
+                shader.get_uniform("tt_DeltaTime"),
+                Some(UniformValue::F32(0.25))
+            );
+            assert_eq!(shader.get_uniform("tt_Frame"), Some(UniformValue::I32(40)));
+            assert_eq!(shader.get_uniform("tt_Near"), Some(UniformValue::F32(0.5)));
+            assert_eq!(shader.get_uniform("tt_Far"), Some(UniformValue::F32(80.0)));
+        }
+    }
+
     #[test]
     fn test_the_clock_of_the_frame_is_written_without_any_register_from_the_host() {
         let mut shader = shader_with_engine_uniforms();

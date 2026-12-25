@@ -441,6 +441,15 @@ class Test_Clock(unittest.TestCase):
         colors = self.scene.colors(0, 1)
         self.assertTrue(close(colors, [(255, 128, 26)] * 2), colors)
 
+    def test_a_material_added_in_a_frame_is_drawn_with_the_clock_of_that_frame(self):
+        self.rc.set_clock(0.5)
+        self.rc.set_clock(1.0)
+        # an effect that starts now: no call of set_clock before it is drawn
+        later = clock_material(self.rc)
+        self.scene.quad(later, 1)
+        colors = self.scene.colors(0, 1)
+        self.assertTrue(close(colors, [(255, 128, 26)] * 2), colors)
+
     def test_a_material_can_keep_a_time_of_its_own(self):
         self.rc.material_buffer.set_shader_time(self.material, 0.25)
         self.rc.set_clock(1.0)
