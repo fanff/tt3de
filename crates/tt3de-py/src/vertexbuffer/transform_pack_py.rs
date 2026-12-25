@@ -1,4 +1,4 @@
-use pyo3::{prelude::*, types::PyTuple};
+use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyTuple};
 
 use crate::utils::{convert_pymat4, mat4_to_pyglm, mat4_to_slicelist};
 use tt3de_core::vertexbuffer::transform_pack::TransformPack;
@@ -10,11 +10,20 @@ pub struct TransformPackPy {
 
 #[pymethods]
 impl TransformPackPy {
+    /// A pack with room for ``max_node`` transforms. It grows when it is full, unless
+    /// ``growable`` is False: ``add_node_transform`` then raises ``RuntimeError``.
     #[new]
-    fn new(max_node: usize) -> TransformPackPy {
-        TransformPackPy {
-            data: TransformPack::new(max_node),
-        }
+    #[pyo3(signature = (max_node, growable=true))]
+    fn new(max_node: usize, growable: bool) -> TransformPackPy {
+        let mut data = TransformPack::new(max_node);
+        data.set_growable(growable);
+        TransformPackPy { data }
+    }
+
+    /// True when the pack takes more room instead of getting full.
+    #[getter]
+    fn growable(&self) -> bool {
+        self.data.is_growable()
     }
     fn clear(&mut self) {
         self.data.clear()
@@ -34,7 +43,8 @@ impl TransformPackPy {
         self.data.max_node_count
     }
 
-    /// True when ``add_node_transform`` has no slot left.
+    /// True when ``add_node_transform`` has no slot left. Only a pack that is not
+    /// growable gets full.
     fn is_full(&self) -> bool {
         self.data.is_full()
     }
@@ -44,9 +54,15 @@ impl TransformPackPy {
     fn remove_node_transform(&mut self, idx: usize) -> bool {
         self.data.remove_node_transform(idx)
     }
-    fn add_node_transform(&mut self, py: Python, value: Py<PyAny>) -> usize {
+    fn add_node_transform(&mut self, py: Python, value: Py<PyAny>) -> PyResult<usize> {
+        if self.data.is_full() {
+            return Err(PyRuntimeError::new_err(format!(
+                "the transform buffer is full ({} nodes): create it with a larger size, or let it grow (growable=True)",
+                self.data.max_node_count
+            )));
+        }
         let m4 = convert_pymat4(py, &value);
-        self.data.add_node_transform(m4)
+        Ok(self.data.add_node_transform(m4))
     }
     fn set_node_transform(&mut self, py: Python, idx: usize, value: Py<PyAny>) {
         let m4 = convert_pymat4(py, &value);

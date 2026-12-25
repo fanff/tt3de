@@ -1,4 +1,4 @@
-use pyo3::{prelude::*, types::PyDict};
+use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyDict};
 use tt3de_core::geombuffer::*;
 
 #[pyclass]
@@ -6,14 +6,35 @@ pub struct GeometryBufferPy {
     pub buffer: GeometryBuffer,
 }
 
+impl GeometryBufferPy {
+    /// Error for an `add_*` call on a fixed buffer that is full.
+    fn check_room(&self) -> PyResult<()> {
+        if self.buffer.is_full() {
+            return Err(PyRuntimeError::new_err(format!(
+                "the geometry buffer is full ({} geometries): create it with a larger size, or let it grow (growable=True)",
+                self.buffer.max_size
+            )));
+        }
+        Ok(())
+    }
+}
+
 #[pymethods]
 impl GeometryBufferPy {
+    /// A buffer with room for ``max_size`` geometries. It grows when it is full, unless
+    /// ``growable`` is False: the ``add_*`` methods then raise ``RuntimeError``.
     #[new]
-    #[pyo3(signature = (max_size=64))]
-    fn new(max_size: usize) -> Self {
-        GeometryBufferPy {
-            buffer: GeometryBuffer::new(max_size),
-        }
+    #[pyo3(signature = (max_size=64, growable=true))]
+    fn new(max_size: usize, growable: bool) -> Self {
+        let mut buffer = GeometryBuffer::new(max_size);
+        buffer.set_growable(growable);
+        GeometryBufferPy { buffer }
+    }
+
+    /// True when the buffer takes more room instead of getting full.
+    #[getter]
+    fn growable(&self) -> bool {
+        self.buffer.is_growable()
     }
     #[pyo3(signature = (p_start, point_count, uv_start, node_id, material_id, transparent=false))]
     fn add_line2d(
@@ -24,15 +45,16 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer.add_line2d(
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.buffer.add_line2d(
             p_start,
             point_count,
             uv_start,
             node_id,
             material_id,
             transparent,
-        )
+        ))
     }
     #[pyo3(signature = (top_left, uv_start, node_id, material_id, transparent=false))]
     fn add_rect2d(
@@ -42,9 +64,11 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer
-            .add_rect2d(top_left, uv_start, node_id, material_id, transparent)
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self
+            .buffer
+            .add_rect2d(top_left, uv_start, node_id, material_id, transparent))
     }
     fn get_element(&self, py: Python, idx: usize) -> Py<PyDict> {
         geometry_into_dict(py, &self.buffer.content[idx])
@@ -69,7 +93,8 @@ impl GeometryBufferPy {
         self.buffer.max_size
     }
 
-    /// True when the ``add_*`` methods have no slot left: they then add nothing.
+    /// True when the ``add_*`` methods have no slot left: they then raise. Only a
+    /// buffer that is not growable gets full.
     fn is_full(&self) -> bool {
         self.buffer.is_full()
     }
@@ -90,9 +115,11 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer
-            .add_point_3d(p_idx, uv_idx, node_id, material_id, transparent)
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self
+            .buffer
+            .add_point_3d(p_idx, uv_idx, node_id, material_id, transparent))
     }
     #[pyo3(signature = (p_idx, point_count, uv_idx, node_id, material_id, transparent=false))]
     fn add_points_2d(
@@ -104,15 +131,16 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer.add_points_2d(
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.buffer.add_points_2d(
             p_idx,
             point_count,
             uv_idx,
             node_id,
             material_id,
             transparent,
-        )
+        ))
     }
     #[pyo3(signature = (p_start, p_count, uv_start, triangle_start, triangle_count, node_id, material_id, transparent=false))]
     fn add_polygon2d(
@@ -125,8 +153,9 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer.add_polygon2d(
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.buffer.add_polygon2d(
             p_start,
             p_count,
             uv_start,
@@ -135,7 +164,7 @@ impl GeometryBufferPy {
             node_id,
             material_id,
             transparent,
-        )
+        ))
     }
 
     #[pyo3(signature = (p_start, p_count, uv_start, triangle_start, triangle_count, node_id, material_id, transparent=false))]
@@ -149,8 +178,9 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer.add_polygon_3d(
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.buffer.add_polygon_3d(
             p_start,
             p_count,
             uv_start,
@@ -159,7 +189,7 @@ impl GeometryBufferPy {
             node_id,
             material_id,
             transparent,
-        )
+        ))
     }
 
     /// Add a 3D line to the geometry buffer
@@ -172,15 +202,16 @@ impl GeometryBufferPy {
         node_id: usize,
         material_id: usize,
         transparent: bool,
-    ) -> usize {
-        self.buffer.add_line3d(
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.buffer.add_line3d(
             p_start,
             point_count,
             node_id,
             material_id,
             uv_start,
             transparent,
-        )
+        ))
     }
 
     pub fn update_geometry_material(&mut self, geom_idx: usize, new_material_id: usize) {

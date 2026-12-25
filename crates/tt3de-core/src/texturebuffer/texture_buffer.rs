@@ -2,14 +2,17 @@ use std::fmt;
 
 use nalgebra_glm::{Vec2, Vec4};
 
-use crate::texturebuffer::UvMapper;
+use crate::{growth::grown_capacity, texturebuffer::UvMapper};
 
 use super::{FilterMode, NoiseTexture, Texture, TextureAtlas, TextureCustom, TextureType, RGBA};
 
 pub struct TextureBuffer<const SIZE: usize> {
+    /// Number of textures that fit; it changes when a growable buffer grows.
     pub max_size: usize,
     pub current_size: usize,
-    pub textures: Box<[TextureType<SIZE>]>,
+    pub textures: Vec<TextureType<SIZE>>,
+    /// Take more room when full.
+    growable: bool,
 }
 
 /// Why a texture slot cannot be updated in place.
@@ -86,28 +89,43 @@ fn make_texture<const SIZE: usize>(
     };
     texture_type
 }
+/// What a slot holds before a texture is added to it: opaque black.
+fn empty_slot<const SIZE: usize>() -> TextureType<SIZE> {
+    let init_color = RGBA {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 255,
+    };
+    TextureType::Fixed(Texture::<SIZE>::new(
+        init_color,
+        true,
+        true,
+        FilterMode::Bilinear,
+    ))
+}
+
 impl<const SIZE: usize> TextureBuffer<SIZE> {
+    /// A buffer with room for `max_size` textures. It grows when it is full, unless
+    /// [`Self::set_growable`] says otherwise.
     pub fn new(max_size: usize) -> TextureBuffer<SIZE> {
-        let init_color = RGBA {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 255,
-        };
-        let init_texture = TextureType::Fixed(Texture::<SIZE>::new(
-            init_color,
-            true,
-            true,
-            FilterMode::Bilinear,
-        ));
-        // Create a fixed-size array of None values
-        let textures = vec![init_texture; max_size].into_boxed_slice();
+        let textures = vec![empty_slot(); max_size];
 
         TextureBuffer {
             max_size,
             current_size: 0,
             textures,
+            growable: true,
         }
+    }
+
+    /// `false` keeps the capacity as it is: a full buffer then refuses new textures.
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    pub fn is_growable(&self) -> bool {
+        self.growable
     }
 
     pub fn get_rgba_at(&self, texture_idx: usize, u: f32, v: f32, uv_idx: usize) -> RGBA {
@@ -134,12 +152,16 @@ impl<const SIZE: usize> TextureBuffer<SIZE> {
         }
     }
 
-    /// Index of the next free slot.
-    fn free_slot(&self) -> Result<usize, TextureBufferFull> {
+    /// Index of the next free slot. A growable buffer that is full grows first.
+    fn free_slot(&mut self) -> Result<usize, TextureBufferFull> {
         if self.current_size >= self.max_size {
-            return Err(TextureBufferFull {
-                max_size: self.max_size,
-            });
+            if !self.growable {
+                return Err(TextureBufferFull {
+                    max_size: self.max_size,
+                });
+            }
+            self.max_size = grown_capacity(self.max_size, self.current_size + 1);
+            self.textures.resize_with(self.max_size, empty_slot);
         }
         Ok(self.current_size)
     }
@@ -471,8 +493,22 @@ mod tests {
     }
 
     #[test]
+    fn a_growable_buffer_takes_more_textures_than_its_first_capacity() {
+        let mut buffer = TextureBuffer::<4>::new(1);
+        let first = add_numbered(&mut buffer, (2, 2), false, false);
+        for expected in 1..12 {
+            assert_eq!(buffer.add_noise_texture(1, 0), Ok(expected));
+        }
+        assert_eq!(buffer.current_size, 12);
+        assert!(buffer.max_size >= 12);
+        // the texture added before the growth is kept
+        assert_eq!(buffer.texel(first, 1, 1), Some(RGBA::new(3, 0, 0, 255)));
+    }
+
+    #[test]
     fn adding_to_a_full_buffer_is_an_error() {
         let mut buffer = TextureBuffer::<4>::new(1);
+        buffer.set_growable(false);
         let idx = add_numbered(&mut buffer, (2, 2), false, false);
         let full = Err(TextureBufferFull { max_size: 1 });
         for (width, height) in [(2, 2), (4, 4)] {

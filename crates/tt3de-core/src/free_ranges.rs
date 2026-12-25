@@ -35,6 +35,11 @@ impl FreeRanges {
             .any(|&(start, count)| idx >= start && idx < start + count)
     }
 
+    /// `true` when [`Self::take`] would find a range of `count` elements.
+    pub fn can_take(&self, count: usize) -> bool {
+        count > 0 && self.ranges.iter().any(|&(_, free)| free >= count)
+    }
+
     /// Takes `count` contiguous elements from the first range large enough (first fit).
     pub fn take(&mut self, count: usize) -> Option<usize> {
         if count == 0 {

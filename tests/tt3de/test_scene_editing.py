@@ -433,7 +433,7 @@ def test_adding_and_removing_many_times_does_not_fill_the_buffers():
 
 
 def test_full_buffers_raise_and_keep_nothing_of_the_refused_node():
-    rc, camera = make_context(transform_buffer_size=4)
+    rc, camera = make_context(transform_buffer_size=4, auto_grow_buffers=False)
     for _ in range(3):
         rc.append_root(square(rc, RED))
     before = usage(rc)
@@ -448,7 +448,7 @@ def test_full_buffers_raise_and_keep_nothing_of_the_refused_node():
     assert tree not in rc.roots_nodes
     assert tree.node_id is None and tree.elements[0].node_id is None
 
-    rc, camera = make_context(geometry_buffer_size=3)
+    rc, camera = make_context(geometry_buffer_size=3, auto_grow_buffers=False)
     rc.append_root(square(rc, RED))
     rc.append_root(square(rc, RED))
     before = usage(rc)
@@ -458,7 +458,7 @@ def test_full_buffers_raise_and_keep_nothing_of_the_refused_node():
         rc.append_root(square(rc, GREEN))
     assert usage(rc) == before
 
-    rc, camera = make_context(vertex_2d_buffer_size=6)
+    rc, camera = make_context(vertex_2d_buffer_size=6, auto_grow_buffers=False)
     rc.append_root(square(rc, RED))
     before = usage(rc)
     with pytest.raises(ValueError, match="2D vertex buffer is full"):
@@ -467,7 +467,7 @@ def test_full_buffers_raise_and_keep_nothing_of_the_refused_node():
     render(rc, camera)
 
     # the same refusal for a child added to a parent that is already inserted
-    rc, camera = make_context(transform_buffer_size=2)
+    rc, camera = make_context(transform_buffer_size=2, auto_grow_buffers=False)
     root = TT2DNode()
     rc.append_root(root)
     root.add_child(square(rc, RED))

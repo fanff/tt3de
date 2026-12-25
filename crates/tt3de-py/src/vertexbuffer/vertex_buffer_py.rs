@@ -38,7 +38,7 @@ fn add_vertices(
 ) -> PyResult<usize> {
     let start = buffer.alloc(points.len()).ok_or_else(|| {
         PyValueError::new_err(format!(
-            "the {what} vertex buffer is full: {} vertices do not fit ({} of {} used, {} of them free but scattered); give the render context a larger buffer",
+            "the {what} vertex buffer is full: {} vertices do not fit ({} of {} used, {} of them free but scattered); create it with a larger size, or let it grow (growable=True)",
             points.len(),
             buffer.len(),
             buffer.capacity(),
@@ -51,13 +51,39 @@ fn add_vertices(
     Ok(start)
 }
 
+/// Error when a fixed UV buffer cannot take `count` more contiguous triplets.
+fn check_uv_room(uv_array: &UVBuffer<f32>, count: usize) -> PyResult<()> {
+    if uv_array.has_room(count) {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "the UV buffer is full: {count} UV triplets do not fit ({} of {} used); create it with a larger size, or let it grow (growable=True)",
+        uv_array.uv_size,
+        uv_array.capacity(),
+    )))
+}
+
+/// Error when a fixed vertex buffer cannot take one more vertex at its end.
+fn check_vertex_room(buffer: &VertexBuffer<Vec4>, what: &str) -> PyResult<()> {
+    if !buffer.is_full() {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "the {what} vertex buffer is full ({} vertices); create it with a larger size, or let it grow (growable=True)",
+        buffer.capacity(),
+    )))
+}
+
 type UvTriplet = ((f32, f32), (f32, f32), (f32, f32));
 
 #[pymethods]
 impl VertexBufferPy {
     /// Add contiguous UV triplets and return the index of the first one. Released
     /// triplets are reused when a range of that size is free.
-    fn add_uvs(&mut self, uvs: Vec<UvTriplet>) -> usize {
+    ///
+    /// Raises ``ValueError`` when the buffer is not growable and they do not fit.
+    fn add_uvs(&mut self, uvs: Vec<UvTriplet>) -> PyResult<usize> {
+        check_uv_room(&self.uv_array, uvs.len())?;
         let start = self.uv_array.alloc(uvs.len());
         for (offset, (a, b, c)) in uvs.iter().enumerate() {
             self.uv_array.set_uv_triplet(
@@ -67,7 +93,7 @@ impl VertexBufferPy {
                 &Vec2::new(c.0, c.1),
             );
         }
-        start
+        Ok(start)
     }
 
     /// Release ``count`` UV triplets from ``start``. Returns False, and does nothing,
@@ -118,6 +144,8 @@ impl VertexBufferPy {
                 normals.len()
             )));
         }
+        // Checked first: nothing is taken when the UVs of the triangles do not fit.
+        check_uv_room(&self.uv_array, uvs.len())?;
         let triangle_start = self.triangle_buffer3d.alloc(triangles.len());
         for (offset, (&(v0, v1, v2), &(nx, ny, nz))) in
             triangles.iter().zip(normals.iter()).enumerate()
@@ -130,7 +158,7 @@ impl VertexBufferPy {
                 Vec3::new(nx, ny, nz),
             );
         }
-        Ok((self.add_uvs(uvs), triangle_start))
+        Ok((self.add_uvs(uvs)?, triangle_start))
     }
 
     /// Release ``count`` triangles from ``triangle_start`` and their UV triplets from
@@ -145,21 +173,56 @@ impl VertexBufferPy {
         self.triangle_buffer3d.len()
     }
 
+    /// Buffers with room for ``buffer3d_size`` 3D vertices, ``uv_array_size`` UV triplets
+    /// and ``buffer2d_size`` 2D vertices. They grow when they are full, unless
+    /// ``growable`` is False: the ``add_*`` methods then raise ``ValueError``. A triangle
+    /// takes one UV triplet, so the size of the UV buffer limits the triangles as well.
     #[new]
-    fn new(buffer3d_size: usize, uv_array_size: usize, buffer2d_size: usize) -> VertexBufferPy {
+    #[pyo3(signature = (buffer3d_size, uv_array_size, buffer2d_size, growable=true))]
+    fn new(
+        buffer3d_size: usize,
+        uv_array_size: usize,
+        buffer2d_size: usize,
+        growable: bool,
+    ) -> VertexBufferPy {
+        let mut buffer3d = VertexBuffer::with_capacity(buffer3d_size);
+        let mut uv_array = UVBuffer::new(uv_array_size);
+        let mut buffer2d = VertexBuffer::with_capacity(buffer2d_size);
+        buffer3d.set_growable(growable);
+        uv_array.set_growable(growable);
+        buffer2d.set_growable(growable);
         VertexBufferPy {
-            buffer3d: VertexBuffer::with_capacity(buffer3d_size),
-            uv_array: UVBuffer::new(uv_array_size),
-            buffer2d: VertexBuffer::with_capacity(buffer2d_size),
+            buffer3d,
+            uv_array,
+            buffer2d,
             triangle_buffer3d: TriangleBuffer::new(buffer3d_size / 3),
         }
     }
 
-    fn add_uv(&mut self, py: Python, uva: Py<PyAny>, uvb: Py<PyAny>, uvc: Py<PyAny>) -> usize {
+    /// True when the buffers take more room instead of getting full.
+    #[getter]
+    fn growable(&self) -> bool {
+        self.buffer3d.is_growable()
+    }
+
+    fn add_uv(
+        &mut self,
+        py: Python,
+        uva: Py<PyAny>,
+        uvb: Py<PyAny>,
+        uvc: Py<PyAny>,
+    ) -> PyResult<usize> {
+        check_uv_room(&self.uv_array, 1)?;
         let va: Vec2 = convert_glm_vec2(py, uva);
         let vb: Vec2 = convert_glm_vec2(py, uvb);
         let vc: Vec2 = convert_glm_vec2(py, uvc);
-        self.uv_array.add_uv(&va, &vb, &vc)
+        Ok(self.uv_array.add_uv(&va, &vb, &vc))
+    }
+
+    /// Number of UV triplets the buffer was created for: the limit of a buffer that is
+    /// not growable.
+    fn get_uv_capacity(&self) -> usize {
+        self.uv_array.capacity()
     }
     fn get_uv_size(&self, _py: Python) -> usize {
         self.uv_array.uv_size
@@ -180,9 +243,10 @@ impl VertexBufferPy {
         self.uv_array.uv_array.capacity()
     }
     // 2d section
-    fn add_2d_vertex(&mut self, x: f32, y: f32, z: f32) -> usize {
+    fn add_2d_vertex(&mut self, x: f32, y: f32, z: f32) -> PyResult<usize> {
+        check_vertex_room(&self.buffer2d, "2D")?;
         let ve = Vec4::new(x, y, z, 1.0);
-        self.buffer2d.add_vertex(&ve)
+        Ok(self.buffer2d.add_vertex(&ve))
     }
     fn get_2d_vertex_tuple(&self, py: Python, idx: usize) -> Py<PyTuple> {
         let result = self.buffer2d.get_vertex(idx);
@@ -225,9 +289,10 @@ impl VertexBufferPy {
         self.buffer3d.len()
     }
 
-    fn add_3d_vertex(&mut self, x: f32, y: f32, z: f32) -> usize {
+    fn add_3d_vertex(&mut self, x: f32, y: f32, z: f32) -> PyResult<usize> {
+        check_vertex_room(&self.buffer3d, "3D")?;
         let ve = Vec4::new(x, y, z, 1.0);
-        self.buffer3d.add_vertex(&ve)
+        Ok(self.buffer3d.add_vertex(&ve))
     }
 
     fn add_3d_triangle(
@@ -240,7 +305,8 @@ impl VertexBufferPy {
         uvb: Py<PyAny>,
         uvc: Py<PyAny>,
         normal: Py<PyAny>,
-    ) -> (usize, usize) {
+    ) -> PyResult<(usize, usize)> {
+        check_uv_room(&self.uv_array, 1)?;
         let va: Vec2 = convert_glm_vec2(py, uva);
         let vb: Vec2 = convert_glm_vec2(py, uvb);
         let vc: Vec2 = convert_glm_vec2(py, uvc);
@@ -248,7 +314,7 @@ impl VertexBufferPy {
         let normal_vec: Vec3 = convert_glm_vec3(py, normal);
         let uv_index = self.uv_array.add_uv(&va, &vb, &vc);
         let triangle_index = self.triangle_buffer3d.add_triangle(v0, v1, v2, normal_vec);
-        (uv_index, triangle_index)
+        Ok((uv_index, triangle_index))
     }
 
     fn get_3d_vertex_tuple(&self, py: Python, idx: usize) -> Py<PyTuple> {

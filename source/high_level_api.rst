@@ -46,9 +46,12 @@ Minimal app structure
 Buffer sizes
 ------------
 
-A view allocates its buffers once, in the constructor, and they never grow.
-The defaults suit a small scene. Pass larger values from your own ``__init__``
-when the scene needs them:
+A view allocates its buffers in the constructor, with the sizes below. A buffer
+that gets full **grows**: it takes at least twice its size, and keeps what it
+holds. A scene of any size therefore works with the default sizes.
+
+Growing copies the buffer, so a size close to what the scene needs avoids a few
+copies while it is built. Pass the sizes from your own ``__init__``:
 
 .. code-block:: python
 
@@ -61,6 +64,26 @@ when the scene needs them:
                 geometry_buffer_size=512,
             )
 
+Fixed buffers
+^^^^^^^^^^^^^
+
+``auto_grow_buffers=False`` keeps every buffer at the size it was created with,
+so the memory the view uses is known in advance. What does not fit then raises
+an error: nothing is dropped without a message.
+
+.. code-block:: python
+
+    class SmallMemoryView(TT3DViewStandAlone):
+        def __init__(self) -> None:
+            super().__init__(
+                auto_grow_buffers=False,
+                vertex_buffer_size=2048,
+                uv_buffer_size=2048,
+                primitive_buffer_size=2048,
+            )
+
+``RustRenderContext`` takes the same argument.
+
 .. list-table::
    :header-rows: 1
    :widths: 24 8 36 32
@@ -68,54 +91,66 @@ when the scene needs them:
    * - Argument
      - Default
      - Uses one entry per
-     - When it is full
+     - Error of a fixed buffer that is full
    * - ``transform_buffer_size``
      - 64
      - Node, including plain ``TT3DNode`` / ``TT2DNode`` containers and the root
-     - ``PanicException: index out of bounds`` in ``append_root``
+     - ``RuntimeError`` in ``append_root`` or ``add_child``
    * - ``geometry_buffer_size``
      - 256
      - Mesh, point or line node, whatever its triangle count. One entry is reserved.
-     - **No error.** The extra nodes are not drawn.
+     - ``RuntimeError`` in ``append_root`` or ``add_child``
    * - ``vertex_buffer_size``
      - 4096
      - 3D vertex of a mesh, point or line
-     - ``PanicException: VertexBuffer capacity exceeded`` in ``append_root``
+     - ``ValueError`` in ``append_root`` or ``add_child``
+   * - ``vertex_2d_buffer_size``
+     - 1024
+     - 2D vertex of a shape
+     - ``ValueError`` in ``append_root`` or ``add_child``
+   * - ``uv_buffer_size``
+     - 1024
+     - Triangle, or segment with UVs
+     - ``ValueError`` in ``append_root`` or ``add_child``
    * - ``primitive_buffer_size``
      - 4096
      - Triangle, point or line that is drawn **in one frame**, after culling and clipping
-     - **No error.** The extra primitives of that frame are not drawn.
+     - ``RuntimeError`` when the frame is rendered
    * - ``material_buffer_size``
      - 256
      - ``add_static`` / ``add_textured`` / ``add_shader`` call
-     - ``PanicException: index out of bounds`` in the ``add_*`` call
+     - ``ValueError`` in the ``add_*`` call
    * - ``texture_buffer_size``
      - 32
      - ``add_texture`` call
-     - ``PanicException: Texture buffer is full``
+     - ``ValueError`` in the ``add_*`` call
 
-Three more limits are not constructor arguments of the view: 2D vertices are
-limited to 1024 (same error as 3D vertices), the light buffer has 16 slots
-(``ValueError: light index 16 is out of range for capacity 16``), and UV
-storage grows when needed.
+Each message names the buffer and its size. A node that does not fit leaves the
+scene as it was before the call.
 
-.. warning::
+The light buffer is not part of this: it has 16 slots and never grows
+(``ValueError: light index 16 is out of range for capacity 16``).
 
-   The geometry and primitive buffers fail **silently**. If part of a scene is
-   missing, or triangles disappear when more of the scene comes into view, raise
-   ``geometry_buffer_size`` and ``primitive_buffer_size`` first.
+.. note::
 
-.. warning::
+   The primitive buffer is filled again for every frame, so a fixed one must
+   hold the busiest frame, not the average one: the number of primitives changes
+   with what is in view.
 
-   Nodes added in ``initialize`` take their transform entry when the **first
-   frame** is drawn. A scene with more than 64 nodes and the default
-   ``transform_buffer_size`` therefore starts without error, then fails while
-   rendering with ``PanicException: index out of bounds: the len is 64 but the
-   index is 64``. The headless tools do not show that message: both
-   ``scripts/dev_tt3de_screenshot.py`` and ``scripts/dev_demo_bench.py`` stop
-   with ``WaitForScreenTimeout: Timed out while waiting for widgets to process
-   pending messages``. When you see that timeout, count the nodes of the scene
-   (every point is one node) and raise ``transform_buffer_size``.
+``self.rc.buffer_stats()`` returns ``{name: (used, capacity)}`` for the eight
+buffers, the names being the arguments without ``_buffer_size``. Let the buffers
+grow while you develop, read the numbers after the busiest frames, and use them
+as the sizes of the fixed buffers:
+
+.. code-block:: python
+
+    def post_render_step(self):
+        if self.frame_idx == 300:
+            self.app.log(self.rc.buffer_stats())
+            # {'vertex': (5120, 8192), 'uv': (2560, 1024), 'primitive': (1708, 4096), ...}
+
+With growing buffers the capacity is the room the buffer has now. For ``uv`` it
+stays the starting size, which only limits a fixed buffer.
 
 To size the buffers, count what the scene creates. A
 ``Prefab3D.latlong_uv_sphere(stacks=s, slices=n)`` has ``(s + 1) * (n + 1)``
@@ -608,11 +643,13 @@ nodes.
   at the same depth are not always drawn in the order they were added. Give
   them different ``z`` values to fix which one is in front.
 
-The buffers have a fixed size, chosen when the view is created:
+The buffers grow when a new node needs more room (see `Buffer sizes`_). With
+``auto_grow_buffers=False`` they keep the size chosen when the view is created:
 
 .. code-block:: python
 
     view = MyView(
+        auto_grow_buffers=False,
         vertex_buffer_size=4096,      # 3D vertices
         vertex_2d_buffer_size=4096,   # 2D vertices
         uv_buffer_size=4096,          # one entry per triangle or segment with UVs
@@ -620,7 +657,7 @@ The buffers have a fixed size, chosen when the view is created:
         transform_buffer_size=512,    # one entry per node
     )
 
-When a node does not fit, ``add_child`` or ``append_root`` raises
+When a node does not fit in such a view, ``add_child`` or ``append_root`` raises
 ``RuntimeError`` or ``ValueError`` with the name of the full buffer, and the
 scene is left as it was before the call. A removed node frees one block of
 vertices; after many removals of different sizes the free space can be in
@@ -853,7 +890,7 @@ Three details:
   the table: choose another one. ``get_glyph_set()`` returns the whole table,
   and ``glyph_indices(" .:-=+*#%@")`` looks up several glyphs at once.
 
-One point is one node: a few hundred of them need a larger
+One point is one node: with fixed buffers, a few hundred of them need a larger
 ``transform_buffer_size`` (see `Buffer sizes`_). Working reference:
 ``demos/3d/winter_night.py`` (snowflakes and the star).
 
