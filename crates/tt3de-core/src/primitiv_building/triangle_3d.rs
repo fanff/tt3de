@@ -36,8 +36,7 @@ pub fn polygon3d_as_primitive_triangles<const PIXCOUNT: usize, DEPTHACC: Number>
     drawbuffer: &DrawBuffer<PIXCOUNT, DEPTHACC>,
     primitivbuffer: &mut PrimitiveBuffer,
 ) {
-    let mv =
-        transform_pack.view_matrix_3d * transform_pack.get_node_transform(polygon.geom_ref.node_id);
+    let mv = transform_pack.model_view_3d(polygon.geom_ref.node_id);
     // Normal matrix = inverse-transpose of MV, using upper-left 3x3
     let normal_matrix_3x3 = mv
         .fixed_view::<3, 3>(0, 0) // or equivalent to get 3x3 part

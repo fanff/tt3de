@@ -25,16 +25,16 @@ Built-in names follow the OpenGL/GLSL `gl_<CamelCase>` convention as `tt_<CamelC
 
 The shader entry function may still list `tt_FragCoord` (or other builtins above) as parameters; that pins them to explicit parameter slots instead of the default implicit mapping.
 
-**Engine uniforms** — **include in `globals_dict` for each name the shader reads**. If the source references `tt_Time` but `globals_dict` omits `tt_Time`, compilation does not treat it as a declared uniform. When present, the entry maps the name to the host type and ties register allocation to the runtime hooks below:
+**Engine uniforms** — **include in `globals_dict` for each name the shader reads**. If the source references `tt_Time` but `globals_dict` omits `tt_Time`, compilation does not treat it as a declared uniform. When present, the entry maps the name to the host type. The engine finds the register by the name and writes the value at each frame; the calls below give one material its own value, which the engine then leaves alone:
 
-| Name | `globals_dict` value (type) | Runtime update / register |
+| Name | `globals_dict` value (type) | Set by the engine from / own value of one material |
 |------|----------------------------|---------------------------|
-| `tt_Time` | `float` | `MaterialBufferPy.set_shader_time`, `ShaderPy.time_f32_reg` |
-| `tt_DeltaTime` | `float` | `set_shader_delta_time`, `delta_time_f32_reg` |
-| `tt_Frame` | `int` | compiler seeds `0`; `set_shader_frame`, `frame_i32_reg` (saturates at `i32::MAX`) |
+| `tt_Time` | `float` | `RustRenderContext.set_clock` (called by the view at each frame) / `MaterialBufferPy.set_shader_time` |
+| `tt_DeltaTime` | `float` | `set_clock` / `set_shader_delta_time` |
+| `tt_Frame` | `int` | compiler seeds `0`; `set_clock` / `set_shader_frame` (saturates at `i32::MAX`) |
 | `tt_Resolution` | `glm.vec2` | set by the renderer to the size of the drawn buffer; `set_shader_resolution` replaces it |
-| `tt_Near` | `float` | seeds `0.1`; `set_shader_near`, `near_f32_reg` |
-| `tt_Far` | `float` | seeds `100.0`; `set_shader_far`, `far_f32_reg` |
+| `tt_Near` | `float` | seeds `0.1`; the camera given to `RustRenderContext.render` / `set_shader_near` |
+| `tt_Far` | `float` | seeds `100.0`; the camera given to `render` / `set_shader_far` |
 
 **User uniforms** — any other name referenced from shader code is declared the same way (string key → type in `globals_dict`). They use the **same register banks** as engine uniforms; the compiler picks concrete indices, and you must **seed** those slots before Cranelift runs.
 
@@ -45,7 +45,7 @@ The shader entry function may still list `tt_FragCoord` (or other builtins above
 1. Put each uniform name and its **type object** in `globals_dict` (for example `{"u_color": glm.vec3, "u_uv_bias": glm.vec2}`).
 2. Call `reg_settings.set_variable("u_color", glm.vec3(0.2, 0.4, 0.6))` (and likewise for every uniform register you care about). Uniforms you never seed read as **numeric zero** / **false** (Rust register banks start cleared).
 3. Pass the snapshot into the renderer: `register_seed=reg_settings.get_register_list()` and `ssa_json=reg_settings.ssa_json()` on `ShaderPy`.
-4. Optional **engine** uniforms (`tt_Time`, …) still use `ShaderPy.time_f32_reg` (etc.) and `MaterialBufferPy.set_shader_time` so values can change every frame **without** rebuilding the material. User uniforms are set by name: `add_shader` copies the seed banks once as starting values, then `MaterialBufferPy.set_shader_uniform(material_id, "u_color", glm.vec3(...))` changes one for the next frame, with no rebuild. `get_shader_uniform` reads a value back and `shader_uniforms` lists the names and types a material accepts.
+4. **Engine** uniforms (`tt_Time`, …) need no wiring: the engine finds them by name and feeds them at each frame (the `ShaderPy.*_reg` arguments are optional). User uniforms are set by name: `add_shader` copies the seed banks once as starting values, then `MaterialBufferPy.set_shader_uniform(material_id, "u_color", glm.vec3(...))` changes one for the next frame, with no rebuild. `get_shader_uniform` reads a value back and `shader_uniforms` lists the names and types a material accepts. `rc.set_global_uniform(name, value)` sets a name in every shader that declares it, and `node.set_uniform(name, value)` gives one node its own value.
 
 ```python
 from pyglm import glm

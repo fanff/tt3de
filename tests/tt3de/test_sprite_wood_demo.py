@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""``demos/3d/sprite_wood.py``: the cutout switch, and the walk."""
+"""``demos/3d/sprite_wood.py``: the cutout switch, the sprites, the lightning, the walk."""
 
 from __future__ import annotations
 
@@ -121,9 +121,51 @@ def test_no_tree_stands_on_the_walker(demo, play):
     async def scenario(pilot, view, step):
         for _ in range(20):
             step(1)
-            for quad, *_ in view.trees:
-                # the quad is moved back by half its width, around its place
-                place = quad.local_transform * glm.vec4(0.5, 0.0, 0.0, 1.0)
+            for tree, _place in view.trees:
+                place = tree.position
                 assert glm.length(glm.vec2(place.x, place.z)) >= demo.ROOM - 1e-3
+
+    play(scenario)
+
+
+def test_one_material_per_drawing_and_a_tint_per_tree(demo, play):
+    async def scenario(pilot, view, step):
+        # the four kinds of trees and the moon; the ground and the sky are the others
+        assert len(view.sprite_materials) == len(demo.TREES) + 1
+        assert len(view.trees) == demo.ROWS * demo.ROWS
+        used = {tree.material_id for tree, _ in view.trees}
+        assert used <= set(view.sprite_materials)
+        tints = {tuple(tree.get_uniform("u_tint")) for tree, _ in view.trees}
+        assert len(tints) > 50, "a color per tree, with five materials"
+        # every tree turns to the camera by itself
+        assert {tree.billboard for tree, _ in view.trees} == {"upright"}
+
+    play(scenario)
+
+
+def test_l_lights_the_whole_wood_for_a_moment(demo, play):
+    async def scenario(pilot, view, step):
+        step(4)
+        await pilot.press("space")  # stop: the same place before and after
+        step(1)
+        dark = same_frame_again(view)
+        materials = view.rc.material_buffer
+        assert materials.get_global_uniform("u_flash") == 0.0
+
+        await pilot.press("l")
+        step()
+        flash = materials.get_global_uniform("u_flash")
+        assert 0.5 < flash <= 1.0
+        # one value for the shader of the ground and the ones of the sprites
+        for material in (view.ground_material, *view.sprite_materials):
+            assert materials.get_shader_uniform(material, "u_flash") == flash
+        lit = picture(view)
+        brighter = sum(
+            cell["f_g"] > before["f_g"] + 10 for cell, before in zip(lit, dark)
+        )
+        assert brighter > len(lit) / 4, brighter
+
+        step(demo.FLASH + 0.2)
+        assert materials.get_global_uniform("u_flash") == 0.0
 
     play(scenario)

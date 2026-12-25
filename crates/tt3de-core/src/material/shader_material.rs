@@ -50,6 +50,30 @@ pub struct ShaderMaterial {
     pub resolution_from_host: bool,
     /// The shader calls a ``tt_previous*`` function: the draw buffer must keep each frame.
     pub reads_previous_frame: bool,
+    /// ``tt_Time``, ``tt_DeltaTime`` and ``tt_Frame`` come from [`ShaderMaterial::set_clock`]
+    /// (the clock of the frame), until the host gives one of them to this material with
+    /// [`ShaderMaterial::set_time_seconds`], [`ShaderMaterial::set_delta_time_seconds`] or
+    /// [`ShaderMaterial::set_frame_counter`]; that one is then left to the host.
+    pub time_from_host: bool,
+    pub delta_time_from_host: bool,
+    pub frame_from_host: bool,
+    /// The same for ``tt_Near`` and ``tt_Far``, given by [`ShaderMaterial::set_camera_clip`].
+    pub near_from_host: bool,
+    pub far_from_host: bool,
+    /// Values of uniforms for the fragments of one node, in place of the value of the
+    /// material: `node_uniforms[node_id]` is a list of registers and values. See
+    /// [`ShaderMaterial::set_node_uniform`].
+    node_uniforms: Vec<Vec<NodeUniform>>,
+    /// Number of nodes with at least one value in `node_uniforms`.
+    nodes_with_uniforms: usize,
+}
+
+/// One uniform of one node: its name, its register and the value written there.
+#[derive(Clone, Debug, PartialEq)]
+struct NodeUniform {
+    name: String,
+    reg: usize,
+    value: UniformValue,
 }
 
 /// A value for [`ShaderMaterial::set_uniform`].
@@ -64,6 +88,53 @@ pub enum UniformValue {
 }
 
 impl UniformValue {
+    /// The value as the type `ty` of a uniform: the same value, or a float for an integer
+    /// given to a `float` uniform. `None` when the types do not match.
+    pub fn as_type(self, ty: IrTy) -> Option<UniformValue> {
+        match (ty, self) {
+            (IrTy::F32, UniformValue::I32(v)) => Some(UniformValue::F32(v as f32)),
+            (ty, value) if value.ty() == ty => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Writes the value in register `reg` of the bank of its type. An index outside of
+    /// the bank is ignored.
+    pub fn write_to(&self, regs: &mut Registers, reg: usize) {
+        match *self {
+            UniformValue::Bool(v) => {
+                if let Some(slot) = regs.bool_.get_mut(reg) {
+                    *slot = v;
+                }
+            }
+            UniformValue::I32(v) => {
+                if let Some(slot) = regs.i32_.get_mut(reg) {
+                    *slot = v;
+                }
+            }
+            UniformValue::F32(v) => {
+                if let Some(slot) = regs.f32_.get_mut(reg) {
+                    *slot = v;
+                }
+            }
+            UniformValue::V2(v) => {
+                if let Some(slot) = regs.v2.get_mut(reg) {
+                    *slot = v;
+                }
+            }
+            UniformValue::V3(v) => {
+                if let Some(slot) = regs.v3.get_mut(reg) {
+                    *slot = v;
+                }
+            }
+            UniformValue::V4(v) => {
+                if let Some(slot) = regs.v4.get_mut(reg) {
+                    *slot = v;
+                }
+            }
+        }
+    }
+
     pub fn ty(&self) -> IrTy {
         match self {
             UniformValue::Bool(_) => IrTy::Bool,
@@ -130,6 +201,11 @@ impl ShaderSeedRegisters {
     /// Copies the seed register banks into `dst` (same effect as assigning `clone_registers()`).
     pub fn copy_seed_into(&self, dst: &mut Registers) {
         dst.clone_from(&self.regs);
+    }
+
+    /// Writes `value` in register `reg_id` of the bank of its type.
+    pub fn set(&mut self, reg_id: usize, value: UniformValue) {
+        value.write_to(&mut self.regs, reg_id);
     }
 
     pub fn set_f32(&mut self, reg_id: usize, value: f32) {
@@ -346,14 +422,31 @@ impl ShaderMaterial {
                     .map(|reg| (input.name.clone(), (input.ty, reg as usize)))
             })
             .collect::<HashMap<String, (IrTy, usize)>>();
-        // A shader that declares ``tt_Resolution`` gets it without any host call.
-        let mut input_binding = ShaderInputBinding::default();
-        if let Some(&(IrTy::V2, reg)) = uniforms.get("tt_Resolution") {
-            input_binding.resolution_v2_reg = Some(reg);
-        }
+        // A shader that declares an engine uniform gets it without any host call: the
+        // register is found by name.
+        let named = |name: &str, ty: IrTy| match uniforms.get(name) {
+            Some(&(found, reg)) if found == ty => Some(reg),
+            _ => None,
+        };
+        let input_binding = ShaderInputBinding {
+            resolution_v2_reg: named("tt_Resolution", IrTy::V2),
+            time_f32_reg: named("tt_Time", IrTy::F32),
+            delta_time_f32_reg: named("tt_DeltaTime", IrTy::F32),
+            frame_i32_reg: named("tt_Frame", IrTy::I32),
+            near_f32_reg: named("tt_Near", IrTy::F32),
+            far_f32_reg: named("tt_Far", IrTy::F32),
+            ..ShaderInputBinding::default()
+        };
         Self {
             uniforms: Arc::new(uniforms),
             resolution_from_host: false,
+            time_from_host: false,
+            delta_time_from_host: false,
+            frame_from_host: false,
+            near_from_host: false,
+            far_from_host: false,
+            node_uniforms: Vec::new(),
+            nodes_with_uniforms: 0,
             reads_previous_frame: ssa
                 .blocks
                 .iter()
@@ -389,27 +482,101 @@ impl ShaderMaterial {
     /// Any named input can be written, but the engine overwrites the per-cell built-ins
     /// (`tt_TexCoord0`, `tt_FragPos`, ...) for every cell.
     pub fn set_uniform(&mut self, name: &str, value: UniformValue) -> Result<(), UniformError> {
+        let (reg, value) = self.resolve_uniform(name, value)?;
+        self.seed_regs.set(reg, value);
+        Ok(())
+    }
+
+    /// Register of the uniform `name`, and `value` as the type the shader declares.
+    fn resolve_uniform(
+        &self,
+        name: &str,
+        value: UniformValue,
+    ) -> Result<(usize, UniformValue), UniformError> {
         let &(ty, reg) = self
             .uniforms
             .get(name)
             .ok_or_else(|| UniformError::Unknown(name.to_string()))?;
-        match (ty, value) {
-            (IrTy::Bool, UniformValue::Bool(v)) => self.seed_regs.set_bool(reg, v),
-            (IrTy::I32, UniformValue::I32(v)) => self.seed_regs.set_i32(reg, v),
-            (IrTy::F32, UniformValue::F32(v)) => self.seed_regs.set_f32(reg, v),
-            (IrTy::F32, UniformValue::I32(v)) => self.seed_regs.set_f32(reg, v as f32),
-            (IrTy::V2, UniformValue::V2(v)) => self.seed_regs.set_v2(reg, v),
-            (IrTy::V3, UniformValue::V3(v)) => self.seed_regs.set_v3(reg, v),
-            (IrTy::V4, UniformValue::V4(v)) => self.seed_regs.set_v4(reg, v),
-            (expected, got) => {
-                return Err(UniformError::TypeMismatch {
-                    name: name.to_string(),
-                    expected,
-                    got: got.ty(),
-                })
-            }
+        match value.as_type(ty) {
+            Some(value) => Ok((reg, value)),
+            None => Err(UniformError::TypeMismatch {
+                name: name.to_string(),
+                expected: ty,
+                got: value.ty(),
+            }),
+        }
+    }
+
+    /// `true` when the shader declares an input named `name`.
+    pub fn has_uniform(&self, name: &str) -> bool {
+        self.uniforms.contains_key(name)
+    }
+
+    /// Gives a uniform a value for the fragments of one node only: the cells where
+    /// `PixInfo::node_id` is `node_id`. The other nodes drawn with this material keep the
+    /// value of the material ([`Self::set_uniform`]).
+    ///
+    /// Names and types are checked as in [`Self::set_uniform`]. The value is written in
+    /// the registers before each cell of the node, so it costs a few writes for these
+    /// cells and nothing for the others.
+    pub fn set_node_uniform(
+        &mut self,
+        node_id: usize,
+        name: &str,
+        value: UniformValue,
+    ) -> Result<(), UniformError> {
+        let (reg, value) = self.resolve_uniform(name, value)?;
+        if self.node_uniforms.len() <= node_id {
+            self.node_uniforms.resize_with(node_id + 1, Vec::new);
+        }
+        let list = &mut self.node_uniforms[node_id];
+        if list.is_empty() {
+            self.nodes_with_uniforms += 1;
+        }
+        match list
+            .iter_mut()
+            .find(|uniform| uniform.reg == reg && uniform.name == name)
+        {
+            Some(uniform) => uniform.value = value,
+            None => list.push(NodeUniform {
+                name: name.to_string(),
+                reg,
+                value,
+            }),
         }
         Ok(())
+    }
+
+    /// The value [`Self::set_node_uniform`] gave to `name` for `node_id`, if any.
+    pub fn get_node_uniform(&self, node_id: usize, name: &str) -> Option<UniformValue> {
+        self.node_uniforms
+            .get(node_id)?
+            .iter()
+            .find(|uniform| uniform.name == name)
+            .map(|uniform| uniform.value)
+    }
+
+    /// Removes the value of `name` for `node_id`, or every value of the node when `name`
+    /// is `None`: the node gets the values of the material again. Returns the number of
+    /// values removed.
+    pub fn clear_node_uniforms(&mut self, node_id: usize, name: Option<&str>) -> usize {
+        let Some(list) = self.node_uniforms.get_mut(node_id) else {
+            return 0;
+        };
+        let before = list.len();
+        match name {
+            Some(name) => list.retain(|uniform| uniform.name != name),
+            None => list.clear(),
+        }
+        if before > 0 && list.is_empty() {
+            self.nodes_with_uniforms -= 1;
+        }
+        before - list.len()
+    }
+
+    /// `true` when a node has a value of its own for a uniform of this material.
+    pub fn has_node_uniforms(&self) -> bool {
+        self.nodes_with_uniforms > 0
     }
 
     /// Current value of a uniform in the seed registers, or `None` for an unknown name.
@@ -443,33 +610,48 @@ impl ShaderMaterial {
         self
     }
 
+    /// Register of ``tt_Time``. `None` keeps the one found by name in the compiled module;
+    /// the same holds for the other engine uniforms below (delta time, frame, resolution,
+    /// near, far).
     pub fn with_time_f32_reg(mut self, time_f32_reg: Option<usize>) -> Self {
-        self.input_binding.time_f32_reg = time_f32_reg;
+        if time_f32_reg.is_some() {
+            self.input_binding.time_f32_reg = time_f32_reg;
+        }
         self
     }
 
     pub fn with_delta_time_f32_reg(mut self, delta_time_f32_reg: Option<usize>) -> Self {
-        self.input_binding.delta_time_f32_reg = delta_time_f32_reg;
+        if delta_time_f32_reg.is_some() {
+            self.input_binding.delta_time_f32_reg = delta_time_f32_reg;
+        }
         self
     }
 
     pub fn with_frame_i32_reg(mut self, frame_i32_reg: Option<usize>) -> Self {
-        self.input_binding.frame_i32_reg = frame_i32_reg;
+        if frame_i32_reg.is_some() {
+            self.input_binding.frame_i32_reg = frame_i32_reg;
+        }
         self
     }
 
     pub fn with_resolution_v2_reg(mut self, resolution_v2_reg: Option<usize>) -> Self {
-        self.input_binding.resolution_v2_reg = resolution_v2_reg;
+        if resolution_v2_reg.is_some() {
+            self.input_binding.resolution_v2_reg = resolution_v2_reg;
+        }
         self
     }
 
     pub fn with_near_f32_reg(mut self, near_f32_reg: Option<usize>) -> Self {
-        self.input_binding.near_f32_reg = near_f32_reg;
+        if near_f32_reg.is_some() {
+            self.input_binding.near_f32_reg = near_f32_reg;
+        }
         self
     }
 
     pub fn with_far_f32_reg(mut self, far_f32_reg: Option<usize>) -> Self {
-        self.input_binding.far_f32_reg = far_f32_reg;
+        if far_f32_reg.is_some() {
+            self.input_binding.far_f32_reg = far_f32_reg;
+        }
         self
     }
 
@@ -493,22 +675,57 @@ impl ShaderMaterial {
         self
     }
 
+    /// Writes ``tt_Time`` for this material. After this call, [`Self::set_clock`] leaves
+    /// the time of this material alone.
     pub fn set_time_seconds(&mut self, seconds: f32) {
+        self.time_from_host = true;
         if let Some(reg_id) = self.input_binding.time_f32_reg {
             self.seed_regs.set_f32(reg_id, seconds);
         }
     }
 
+    /// Writes ``tt_DeltaTime`` for this material; see [`Self::set_time_seconds`].
     pub fn set_delta_time_seconds(&mut self, dt_seconds: f32) {
+        self.delta_time_from_host = true;
         if let Some(reg_id) = self.input_binding.delta_time_f32_reg {
             self.seed_regs.set_f32(reg_id, dt_seconds);
         }
     }
 
+    /// Writes ``tt_Frame`` for this material; see [`Self::set_time_seconds`].
     pub fn set_frame_counter(&mut self, frame: u32) {
-        let value = frame.min(i32::MAX as u32) as i32;
+        self.frame_from_host = true;
         if let Some(reg_id) = self.input_binding.frame_i32_reg {
-            self.seed_regs.set_i32(reg_id, value);
+            self.seed_regs.set_i32(reg_id, frame_as_i32(frame));
+        }
+    }
+
+    /// The clock of the frame, the same for every material: ``tt_Time``, ``tt_DeltaTime``
+    /// and ``tt_Frame``, for the ones the shader declares and the host did not set itself
+    /// for this material.
+    pub fn set_clock(&mut self, seconds: f32, dt_seconds: f32, frame: u32) {
+        if let (false, Some(reg_id)) = (self.time_from_host, self.input_binding.time_f32_reg) {
+            self.seed_regs.set_f32(reg_id, seconds);
+        }
+        if let (false, Some(reg_id)) = (
+            self.delta_time_from_host,
+            self.input_binding.delta_time_f32_reg,
+        ) {
+            self.seed_regs.set_f32(reg_id, dt_seconds);
+        }
+        if let (false, Some(reg_id)) = (self.frame_from_host, self.input_binding.frame_i32_reg) {
+            self.seed_regs.set_i32(reg_id, frame_as_i32(frame));
+        }
+    }
+
+    /// The clip distances of the camera of the frame: ``tt_Near`` and ``tt_Far``, for the
+    /// ones the shader declares and the host did not set itself for this material.
+    pub fn set_camera_clip(&mut self, near: f32, far: f32) {
+        if let (false, Some(reg_id)) = (self.near_from_host, self.input_binding.near_f32_reg) {
+            self.seed_regs.set_f32(reg_id, near);
+        }
+        if let (false, Some(reg_id)) = (self.far_from_host, self.input_binding.far_f32_reg) {
+            self.seed_regs.set_f32(reg_id, far);
         }
     }
 
@@ -528,13 +745,18 @@ impl ShaderMaterial {
         }
     }
 
+    /// Writes ``tt_Near`` for this material. After this call, [`Self::set_camera_clip`]
+    /// leaves it alone.
     pub fn set_near_clip_distance(&mut self, near: f32) {
+        self.near_from_host = true;
         if let Some(reg_id) = self.input_binding.near_f32_reg {
             self.seed_regs.set_f32(reg_id, near);
         }
     }
 
+    /// Writes ``tt_Far`` for this material; see [`Self::set_near_clip_distance`].
     pub fn set_far_clip_distance(&mut self, far: f32) {
+        self.far_from_host = true;
         if let Some(reg_id) = self.input_binding.far_f32_reg {
             self.seed_regs.set_f32(reg_id, far);
         }
@@ -559,6 +781,10 @@ impl ShaderMaterial {
         self.cutout = cutout;
         self
     }
+}
+
+fn frame_as_i32(frame: u32) -> i32 {
+    frame.min(i32::MAX as u32) as i32
 }
 
 /// Thread-local TTSL register scratch + cache key for skipping redundant seed copies.
@@ -654,6 +880,15 @@ impl<const TEXTURE_BUFFER_SIZE: usize, const DEPTHLAYER: usize>
             if !self.resolution_from_host {
                 if let Some(reg_id) = bind.resolution_v2_reg {
                     regs.v2[reg_id] = pass_resolution;
+                }
+            }
+            // The values of the node replace the ones of the material for this cell. The
+            // seed is copied back after the run, so they do not reach the next cell.
+            if self.nodes_with_uniforms > 0 {
+                if let Some(node_uniforms) = self.node_uniforms.get(pixinfo.node_id) {
+                    for uniform in node_uniforms {
+                        uniform.value.write_to(regs, uniform.reg);
+                    }
                 }
             }
 
@@ -1199,5 +1434,220 @@ mod tests {
             &uv_buffer,
         );
         assert_eq!(cell.front_color, Color::new(0, 255, 0, 255));
+    }
+
+    /// A passthrough shader that also declares the engine uniforms of the clock and of
+    /// the camera, in the registers 20 to 24.
+    fn shader_with_engine_uniforms() -> ShaderMaterial {
+        use crate::ttsl::ir::SsaInput;
+
+        let mut module = TtslSsaModule::passthrough_ret(7, 8, 9);
+        let engine = [
+            ("tt_Time", IrTy::F32, 20),
+            ("tt_DeltaTime", IrTy::F32, 21),
+            ("tt_Frame", IrTy::I32, 22),
+            ("tt_Near", IrTy::F32, 23),
+            ("tt_Far", IrTy::F32, 24),
+        ];
+        for (index, (name, ty, reg)) in engine.into_iter().enumerate() {
+            let temp = 10 + index as u32;
+            module.temps.insert(temp.to_string(), ty);
+            module.inputs.push(SsaInput {
+                name: name.into(),
+                ty,
+                temp,
+                reg: Some(reg),
+            });
+        }
+        ShaderMaterial::from_ssa(&module).expect("shader compiles")
+    }
+
+    #[test]
+    fn test_engine_uniforms_are_found_by_name() {
+        let shader = shader_with_engine_uniforms();
+        let bind = shader.input_binding;
+        assert_eq!(bind.time_f32_reg, Some(20));
+        assert_eq!(bind.delta_time_f32_reg, Some(21));
+        assert_eq!(bind.frame_i32_reg, Some(22));
+        assert_eq!(bind.near_f32_reg, Some(23));
+        assert_eq!(bind.far_f32_reg, Some(24));
+
+        // A shader that does not declare them has no register for them.
+        let plain = ShaderMaterial::passthrough_ret(7, 8, 9);
+        assert_eq!(plain.input_binding.time_f32_reg, None);
+        assert_eq!(plain.input_binding.far_f32_reg, None);
+
+        // `None` keeps the register found by name, a given register replaces it.
+        let shader = shader_with_engine_uniforms().with_time_f32_reg(None);
+        assert_eq!(shader.input_binding.time_f32_reg, Some(20));
+        let shader = shader.with_time_f32_reg(Some(30));
+        assert_eq!(shader.input_binding.time_f32_reg, Some(30));
+    }
+
+    #[test]
+    fn test_the_clock_of_the_frame_is_written_without_any_register_from_the_host() {
+        let mut shader = shader_with_engine_uniforms();
+        shader.set_clock(12.5, 0.25, 40);
+        assert_eq!(shader.get_uniform("tt_Time"), Some(UniformValue::F32(12.5)));
+        assert_eq!(
+            shader.get_uniform("tt_DeltaTime"),
+            Some(UniformValue::F32(0.25))
+        );
+        assert_eq!(shader.get_uniform("tt_Frame"), Some(UniformValue::I32(40)));
+
+        shader.set_camera_clip(0.5, 80.0);
+        assert_eq!(shader.get_uniform("tt_Near"), Some(UniformValue::F32(0.5)));
+        assert_eq!(shader.get_uniform("tt_Far"), Some(UniformValue::F32(80.0)));
+    }
+
+    #[test]
+    fn test_a_value_set_by_the_host_for_one_material_is_kept_by_the_clock() {
+        let mut shader = shader_with_engine_uniforms();
+        shader.set_time_seconds(3.0);
+        shader.set_far_clip_distance(10.0);
+
+        shader.set_clock(12.5, 0.25, 40);
+        shader.set_camera_clip(0.5, 80.0);
+        // the time and the far distance of the host stay, the rest follows the frame
+        assert_eq!(shader.get_uniform("tt_Time"), Some(UniformValue::F32(3.0)));
+        assert_eq!(
+            shader.get_uniform("tt_DeltaTime"),
+            Some(UniformValue::F32(0.25))
+        );
+        assert_eq!(shader.get_uniform("tt_Frame"), Some(UniformValue::I32(40)));
+        assert_eq!(shader.get_uniform("tt_Near"), Some(UniformValue::F32(0.5)));
+        assert_eq!(shader.get_uniform("tt_Far"), Some(UniformValue::F32(10.0)));
+    }
+
+    /// Front color of one cell of node `node_id`, shaded as in a new material pass.
+    fn shade_node(shader: &ShaderMaterial, node_id: usize) -> Color {
+        let mut pixinfo = PixInfo::new();
+        pixinfo.node_id = node_id;
+        let (r, g, b, a) = shade_cell(shader, &pixinfo);
+        Color::new(r, g, b, a)
+    }
+
+    #[test]
+    fn test_a_node_uniform_replaces_the_value_of_the_material_for_that_node_only() {
+        let red = vec4(1.0, 0.0, 0.0, 1.0);
+        let green = vec4(0.0, 1.0, 0.0, 1.0);
+        let blue = vec4(0.0, 0.0, 1.0, 1.0);
+        let mut shader = ShaderMaterial::passthrough_ret(7, 8, 9);
+        shader.set_uniform("front", UniformValue::V4(red)).unwrap();
+        assert!(!shader.has_node_uniforms());
+
+        shader
+            .set_node_uniform(5, "front", UniformValue::V4(green))
+            .unwrap();
+        shader
+            .set_node_uniform(2, "front", UniformValue::V4(blue))
+            .unwrap();
+        assert!(shader.has_node_uniforms());
+        assert_eq!(
+            shader.get_node_uniform(5, "front"),
+            Some(UniformValue::V4(green))
+        );
+        assert_eq!(shader.get_node_uniform(4, "front"), None);
+
+        assert_eq!(shade_node(&shader, 5), Color::new(0, 255, 0, 255));
+        assert_eq!(shade_node(&shader, 2), Color::new(0, 0, 255, 255));
+        // the other nodes, also one beyond the largest node with a value
+        assert_eq!(shade_node(&shader, 4), Color::new(255, 0, 0, 255));
+        assert_eq!(shade_node(&shader, 900), Color::new(255, 0, 0, 255));
+        // the value of the material is not changed
+        assert_eq!(shader.get_uniform("front"), Some(UniformValue::V4(red)));
+    }
+
+    #[test]
+    fn test_a_node_uniform_does_not_reach_the_next_cell_of_another_node() {
+        // The same pass, without a cache miss between the cells: node 5, then node 4.
+        let depth_cell: DepthBufferCell<f32, 2> = DepthBufferCell::new();
+        let primitive_element = PrimitiveElements::Triangle3D(PTriangle3D::zero());
+        let texture_buffer: TextureBuffer<16> = TextureBuffer::new(1);
+        let uv_buffer: UVBuffer<f32> = UVBuffer::new(4);
+        let mut shader = ShaderMaterial::passthrough_ret(7, 8, 9);
+        shader
+            .set_uniform("front", UniformValue::V4(vec4(1.0, 0.0, 0.0, 1.0)))
+            .unwrap();
+        shader
+            .set_node_uniform(5, "front", UniformValue::V4(vec4(0.0, 1.0, 0.0, 1.0)))
+            .unwrap();
+
+        super::test_only_force_tls_shader_cache_miss();
+        let mut colors = Vec::new();
+        for node_id in [5, 4, 5, 4] {
+            let mut pixinfo = PixInfo::new();
+            pixinfo.node_id = node_id;
+            let mut cell = CanvasCell::default();
+            shader.render_mat(
+                &mut cell,
+                &depth_cell,
+                0,
+                &pixinfo,
+                &primitive_element,
+                &texture_buffer,
+                &uv_buffer,
+            );
+            colors.push(cell.front_color);
+        }
+        let (green, red) = (Color::new(0, 255, 0, 255), Color::new(255, 0, 0, 255));
+        assert_eq!(colors, vec![green, red, green, red]);
+    }
+
+    #[test]
+    fn test_node_uniforms_are_replaced_and_removed() {
+        let mut shader = ShaderMaterial::passthrough_ret(7, 8, 9);
+        shader
+            .set_uniform("front", UniformValue::V4(vec4(1.0, 0.0, 0.0, 1.0)))
+            .unwrap();
+        let green = UniformValue::V4(vec4(0.0, 1.0, 0.0, 1.0));
+        let blue = UniformValue::V4(vec4(0.0, 0.0, 1.0, 1.0));
+
+        shader.set_node_uniform(3, "front", green).unwrap();
+        shader.set_node_uniform(3, "front", blue).unwrap();
+        shader
+            .set_node_uniform(3, "glyph", UniformValue::I32(65))
+            .unwrap();
+        assert_eq!(shade_node(&shader, 3), Color::new(0, 0, 255, 255));
+
+        assert_eq!(shader.clear_node_uniforms(3, Some("front")), 1);
+        assert_eq!(shade_node(&shader, 3), Color::new(255, 0, 0, 255));
+        assert!(
+            shader.has_node_uniforms(),
+            "the glyph of node 3 is still there"
+        );
+
+        assert_eq!(shader.clear_node_uniforms(3, None), 1);
+        assert!(!shader.has_node_uniforms());
+        assert_eq!(shader.clear_node_uniforms(3, None), 0);
+        assert_eq!(shader.clear_node_uniforms(77, None), 0);
+    }
+
+    #[test]
+    fn test_node_uniforms_check_names_and_types_like_the_material() {
+        let mut shader = ShaderMaterial::passthrough_ret(7, 8, 9);
+        assert_eq!(
+            shader.set_node_uniform(1, "u_missing", UniformValue::F32(1.0)),
+            Err(UniformError::Unknown("u_missing".to_string()))
+        );
+        assert_eq!(
+            shader.set_node_uniform(1, "glyph", UniformValue::F32(1.0)),
+            Err(UniformError::TypeMismatch {
+                name: "glyph".to_string(),
+                expected: IrTy::I32,
+                got: IrTy::F32,
+            })
+        );
+        assert!(!shader.has_node_uniforms());
+
+        // an integer is accepted for a float uniform, and stored as a float
+        let mut shader = shader_with_engine_uniforms();
+        shader
+            .set_node_uniform(1, "tt_Time", UniformValue::I32(2))
+            .unwrap();
+        assert_eq!(
+            shader.get_node_uniform(1, "tt_Time"),
+            Some(UniformValue::F32(2.0))
+        );
     }
 }

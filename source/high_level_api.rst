@@ -190,9 +190,9 @@ Typical flow:
 1. Put shader source in a string and call ``all_passes_compilation(...)`` once.
 2. Keep **material slot 0** as a plain static fill (sentinel / cleared depth uses
    ``material_id=0``; putting ``ShaderPy`` there would shade the whole canvas).
-3. Build ``ShaderPy`` with the bytecode, ``register_seed=reg_settings.get_register_list()``,
-   and optional ``*_reg`` fields for engine uniforms (for example ``time_f32_reg`` when the
-   shader reads ``tt_Time``).
+3. Build ``ShaderPy`` with the bytecode, ``register_seed=reg_settings.get_register_list()``
+   and ``ssa_json=reg_settings.ssa_json()``. The engine uniforms the shader declares
+   (``tt_Time``, ``tt_Resolution``, …) are found by their name: no ``*_reg`` field is needed.
 4. ``add_shader(...)`` returns a material id; assign it on 2D nodes or 3D meshes.
 
 .. code-block:: python
@@ -209,29 +209,22 @@ Typical flow:
     bytecode, reg_settings = all_passes_compilation(
         SHADER_SRC, "my_shader", {GLOBAL_VAR_TT_TIME: float}
     )
-    _, time_reg = reg_settings.var_name_to_registers[GLOBAL_VAR_TT_TIME]
 
     self.rc.material_buffer.add_static(
         (0, 0, 0), (0, 0, 0), find_glyph_indices_py(" ")
     )
     shader_mat = materials.ShaderPy(
         bytecode,
-        time_f32_reg=time_reg,
         default_glyph=find_glyph_indices_py("█"),
         register_seed=reg_settings.get_register_list(),
+        ssa_json=reg_settings.ssa_json(),
     )
     shader_mat_id = self.rc.material_buffer.add_shader(shader_mat)
     # … attach shader_mat_id on TT2DUnitSquare(..., material_id=shader_mat_id), etc.
 
-Engine uniforms such as ``tt_Time`` update without recompiling via
-``MaterialBufferPy`` helpers — for example in ``before_render_step``:
-
-.. code-block:: python
-
-    def before_render_step(self) -> None:
-        self.rc.material_buffer.set_shader_time(
-            shader_mat_id, float(self.time_since_start())
-        )
+The shader reads ``tt_Time``, so it is in the ``globals_dict``. Nothing else is
+needed: the view gives the time to every shader before each frame (see
+`The clock of the shaders`_).
 
 Working references: ``demos/2d/ttsl_square.py``, ``demos/3d/ttsl_texture_cube.py``,
 ``demos/3d/ttsl_fog.py``, ``demos/3d/ttsl_lighting.py``, and the compiler playground
@@ -272,7 +265,6 @@ values, so setting a uniform for one material does not change the others.
         return self.rc.material_buffer.add_shader(
             materials.ShaderPy(
                 bytecode,
-                time_f32_reg=reg.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
                 default_glyph=find_glyph_indices_py("█"),
                 register_seed=reg.get_register_list(),
                 ssa_json=reg.ssa_json(),
@@ -293,15 +285,11 @@ Three rules:
 - ``set_variable`` gives the **starting** value: it is copied when ``add_shader``
   is called. To change a uniform afterwards, see
   `Changing a uniform at run time`_.
-- Engine uniforms such as ``tt_Time`` are stored **per material**. Update every
-  material id, or the others stay frozen:
+- ``tt_Time`` needs no code: every material gets it from the view (see
+  `The clock of the shaders`_).
 
-.. code-block:: python
-
-    def before_render_step(self) -> None:
-        t = float(self.time_since_start())
-        for mat_id in self.shader_ids:
-            self.rc.material_buffer.set_shader_time(mat_id, t)
+To give the objects of **one** material different values, a material per object
+is not needed: see `One value for one node`_.
 
 Working references: ``demos/3d/ttsl_fog.py`` (one color per wall) and
 ``demos/3d/ttsl_planet.py`` (four bodies, one shader).
@@ -336,8 +324,11 @@ is used from the next frame:
   ``reg.set_variable`` before ``add_shader`` is optional when the value is set
   every frame.
 - The engine uniforms the shader was compiled with (``tt_Time``,
-  ``tt_Resolution``, …) are in the same list. ``set_shader_time`` and the
-  other ``set_shader_*`` helpers remain the usual way to set them.
+  ``tt_Resolution``, …) are in the same list. The engine sets them; see
+  `The clock of the shaders`_.
+- For a value that is the same in every shader, see
+  `One value for every shader`_; for a value of one object, see
+  `One value for one node`_.
 
 Errors:
 
@@ -357,13 +348,122 @@ Errors:
 Working references: ``demos/2d/clockwork.py`` (angles and the time of day) and
 ``demos/2d/dune_caravan.py`` (about 120 uniforms set every frame).
 
+One value for every shader
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Some values are the same in the whole scene: the fog distance, the color of
+the night, a flash. Give them once to the render context, not to each material:
+
+.. code-block:: python
+
+    def initialize(self) -> None:
+        self.rc.set_global_uniform("u_fog", 14.0)
+        self.rc.set_global_uniform("u_night", glm.vec3(0.02, 0.03, 0.08))
+        # … add the shaders: each one that declares u_fog or u_night gets the value
+
+    def before_render_step(self) -> None:
+        self.rc.set_global_uniform("u_flash", self.flash)
+
+- ``rc.set_global_uniform(name, value)`` writes the value in every shader that
+  declares ``name``, and returns how many it wrote. A shader that does not
+  declare the name is left alone.
+- **The shaders added later get it too**, in place of the value they were
+  compiled with. So the call can come before or after ``add_shader``.
+- The name is an ordinary uniform of the shader: it must be in the
+  ``globals_dict`` of each shader that reads it.
+- Between a global value and a value given to one material with
+  ``set_shader_uniform``, **the last call wins**. To make an exception for one
+  material, call ``set_shader_uniform`` after ``set_global_uniform``.
+- ``TypeError`` when a shader declares the name with another type: no shader is
+  changed. ``add_shader`` raises the same error for a new shader that does not
+  agree with a global value.
+- ``rc.material_buffer.get_global_uniform(name)``, ``global_uniforms()`` and
+  ``remove_global_uniform(name)`` read and forget them. Forgetting a global
+  value leaves the shaders as they are.
+
+Working reference: ``demos/3d/sprite_wood.py`` (fog, night color, and the
+lightning of the ``l`` key).
+
+The clock of the shaders
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+A shader that declares one of these names gets its value from the engine at
+each frame. No ``*_reg`` field and no call per material:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Uniform
+     - Value
+   * - ``tt_Time``
+     - Seconds since the view started (``time_since_start()``).
+   * - ``tt_DeltaTime``
+     - Seconds since the previous frame.
+   * - ``tt_Frame``
+     - Number of the frame, from 0.
+   * - ``tt_Resolution``
+     - Size of the view in cells.
+   * - ``tt_Near``, ``tt_Far``
+     - Clip distances of the camera given to ``render``.
+
+- ``TT3DViewStandAlone`` calls ``self.rc.set_clock(self.time_since_start())``
+  before each frame. With your own loop around a ``RustRenderContext``, call
+  ``rc.set_clock(time)`` once per frame before ``rc.render(camera)``;
+  ``delta_time`` and ``frame`` are computed when they are not given.
+- The name must still be in the ``globals_dict`` given to
+  ``all_passes_compilation``, as for any uniform.
+- **A material on its own clock**: ``material_buffer.set_shader_time(material, t)``
+  (and ``set_shader_delta_time``, ``set_shader_frame``, ``set_shader_near``,
+  ``set_shader_far``) still work, and a material set this way keeps its value:
+  the engine does not write over it. Use it for a paused object or a
+  slow-motion effect.
+
+One value for one node
+^^^^^^^^^^^^^^^^^^^^^^
+
+Many objects often share a material and differ by one value: the frame of an
+animation, a tint, a flash when an enemy is hit. Give that value to the node:
+
+.. code-block:: python
+
+    for enemy in self.enemies:           # all drawn with self.guard_material
+        enemy.set_uniform("u_tint", enemy.color)
+
+    def on_hit(self, enemy) -> None:
+        enemy.set_uniform("u_flash", 1.0)     # this enemy only
+
+    def on_recover(self, enemy) -> None:
+        enemy.clear_uniform("u_flash")        # the value of the material again
+
+- ``node.set_uniform(name, value)`` works on every node that has a material, in
+  2D and in 3D. The shader of the material must declare ``name``; the value has
+  the same types as for ``set_shader_uniform``.
+- The other nodes keep the value of the material. **The value of a node always
+  comes first**, before the value of the material and before a global value.
+- It can be called before the node is added to the scene. The value follows the
+  node when ``set_material_id`` gives it another material, and it is forgotten
+  when the node is removed.
+- ``node.get_uniform(name)`` returns the value of the node, or ``None`` when
+  the node uses the value of the material. ``node.clear_uniform()`` without a
+  name removes all the values of the node.
+- The children of the node do not get the value: set it on each node.
+- The errors are the ones of ``set_shader_uniform`` (``KeyError``,
+  ``TypeError``, ``ValueError``). For a node that is not in the scene yet, they
+  are raised when it is added.
+- Cost: a few register writes for each cell drawn by a node that has values.
+  The nodes without values cost nothing more.
+
+Working reference: ``demos/3d/sprite_wood.py``: 120 trees on 3 materials, each
+tree with its own tint.
+
 One helper for every shader of a scene
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 A scene with several **different** shaders (a sky, a floor, some objects)
 repeats the same steps for each of them. Put them in one method of the view.
-It compiles the source, sets the uniforms given as keyword arguments, adds the
-material, and remembers its id for the time update:
+It compiles the source, sets the uniforms given as keyword arguments and adds
+the material:
 
 .. code-block:: python
 
@@ -378,35 +478,27 @@ material, and remembers its id for the time update:
         shader = materials.ShaderPy(
             bytecode,
             default_glyph=find_glyph_indices_py("▀"),
-            time_f32_reg=regs.var_name_to_registers[GLOBAL_VAR_TT_TIME][1],
             register_seed=regs.get_register_list(),
             ssa_json=regs.ssa_json(),
             blend_mode=blend_mode,
         )
-        self.shader_ids.append(self.rc.material_buffer.add_shader(shader))
-        return self.shader_ids[-1]
+        return self.rc.material_buffer.add_shader(shader)
 
     def initialize(self) -> None:
         self.rc.material_buffer.add_static((0, 0, 0), (0, 0, 0), 0)  # slot 0
-        self.shader_ids: list[int] = []
         sky_mat = self.add_shader(SKY_SRC, "sky")
         red_mat = self.add_shader(WALL_SRC, "wall", u_color=glm.vec3(0.9, 0.2, 0.2))
         water_mat = self.add_shader(WATER_SRC, "water", blend_mode="alpha_blend")
 
-    def before_render_step(self) -> None:
-        t = float(self.time_since_start())
-        for mat_id in self.shader_ids:
-            self.rc.material_buffer.set_shader_time(mat_id, t)
-
 Notes:
 
-- Create ``self.shader_ids`` and the static material of slot 0 **before** the
-  first call.
+- Add the static material of slot 0 **before** the first call.
 - Pass uniform values with their exact type: ``2.0`` and not ``2`` for a
   ``float``, ``glm.vec3(...)`` and not a tuple for a ``vec3``.
 - Each call compiles the source again. This is fine for a few materials; for
   many variants of one shader, compile once and use ``fork()`` as shown above.
-- Every shader gets ``tt_Time``, whether it reads it or not.
+- Every shader declares ``tt_Time``, whether it reads it or not; the view
+  feeds it (see `The clock of the shaders`_).
 
 Working references: ``demos/3d/lantern_lake.py`` and ``demos/3d/neon_drive.py``.
 
@@ -860,77 +952,82 @@ One point is one node: a few hundred of them need a larger
 A sprite on one quad
 ^^^^^^^^^^^^^^^^^^^^
 
-A sprite is a picture with empty texels around the drawing. Put it on one quad
-and give its material ``cutout=True``: the cells that the sprite leaves empty
-hide nothing, so the sprites and the walls behind show around it. Without the
-flag, the nearest quad takes its whole rectangle, and what is behind is lost.
+A sprite is a picture with empty texels around the drawing: an enemy, a tree,
+a pickup. ``TT3DSprite`` is a node for it: **one quad** that turns to the camera
+by itself, with a size, an anchor and a frame of a sprite sheet.
 
 .. code-block:: python
 
     from pyglm import glm
-    from tt3de.prefab3d import Prefab3D
-    from tt3de.tt3de import find_glyph_indices_py, materials
-    from tt3de.ttsl.compiler import all_passes_compilation
-
-    # Alpha 0 for an empty texel, for each half of the cell.
-    SPRITE_SRC = """
-    def sprite(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:
-        top: vec4 = tt_texture(u_tex, tt_TexCoord0)
-        low: vec4 = tt_texture(u_tex, tt_TexCoord1)
-        front: vec4 = vec4(0.0, 0.0, 0.0, 0.0)
-        back: vec4 = vec4(0.0, 0.0, 0.0, 0.0)
-        if top.w > 0.5:
-            front = vec4(top.x, top.y, top.z, 1.0)
-        if low.w > 0.5:
-            back = vec4(low.x, low.y, low.z, 1.0)
-        return (front, back, 0)
-    """
+    from tt3de.tt_3dnodes import TT3DSprite
 
     def initialize(self):
-        # pixels: (r, g, b, a) tuples, the bottom row first; a = 0 where empty
+        # pixels: (r, g, b, a) tuples, the top row of the picture first;
+        # a = 0 where the picture is empty. Here a sheet of 4 x 2 pictures.
         texture = self.rc.texture_buffer.add_texture(
             width, height, pixels, False, False, "nearest"
         )
-        bytecode, registers = all_passes_compilation(SPRITE_SRC, "sprite", {"u_tex": int})
-        registers.set_variable("u_tex", texture)
-        material = self.rc.material_buffer.add_shader(
-            materials.ShaderPy(
-                bytecode,
-                default_glyph=find_glyph_indices_py("▀"),
-                register_seed=registers.get_register_list(),
-                ssa_json=registers.ssa_json(),
-                blend_mode="alpha_blend",
-                glyph_policy="replace_from_shader",
-                cutout=True,
-            )
+        guard_material = TT3DSprite.texture_material(self.rc, texture)
+
+        self.enemy = TT3DSprite(
+            material_id=guard_material,
+            size=(1.0, 1.6),              # world units
+            frames=(4, 2),                # columns and rows of the sheet
         )
-        self.enemy = Prefab3D.unitary_square()
-        self.enemy.material_id = material
-        self.enemy.transparent = True  # before append_root / add_child
         self.rc.append_root(self.enemy)
 
     def update_step(self, delta_time):
-        # stand up at (x, z), 2 units high, and face the camera
-        self.enemy.set_local_transform(
-            glm.translate(glm.vec3(x, 0.0, z))
-            * glm.rotate(self.camera.yaw, glm.vec3(0, 1, 0))
-            * glm.scale(glm.vec3(2.0 * width / height, 2.0, 1.0))
-            * glm.translate(glm.vec3(-0.5, 0.0, 0.0))
-        )
+        self.enemy.position = glm.vec3(x, 0.0, z)     # where its feet are
+        self.enemy.frame = int(self.time_since_start() * 8) % 8
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Argument
+     - Meaning
+   * - ``material_id``
+     - The material that draws the picture. Several sprites can share it.
+   * - ``size``
+     - Width and height in world units. Can be changed later (``sprite.size``).
+   * - ``position``
+     - Where the anchor is. Can be changed later (``sprite.position``).
+   * - ``anchor``
+     - The point of the picture that is at ``position``: ``(0, 0)`` is the
+       bottom left, ``(1, 1)`` the top right. Default ``(0.5, 0)``, the middle
+       of the bottom edge: the sprite stands on its position. Fixed when the
+       sprite is created.
+   * - ``frames``, ``frame``
+     - Columns and rows of the sheet, and the picture shown. Frame 0 is the top
+       left picture, then row by row. ``sprite.frame = n`` changes it;
+       ``ValueError`` for a frame that is not in the sheet.
+   * - ``flip_x``
+     - ``True`` mirrors the picture, for a character that walks the other way.
+   * - ``billboard``
+     - ``"upright"`` (default), ``"screen"`` or ``None``, see below.
+   * - ``transparent``
+     - ``True`` (default) draws the sprite in the transparent pass: outlines of
+       half a cell.
 
 What to know:
 
-- **One quad per sprite, whatever its outline.** For an animation, store the
-  frames side by side in one texture, and choose the frame in the shader from a
-  uniform (see `Changing a uniform at run time`_). The mesh stays the same.
-- ``transparent = True`` with ``alpha_blend`` gives outlines of half a cell: the
-  empty half of a cell shows the opaque scene behind. A cutout also works on an
-  opaque node; the outline then follows whole cells.
-- Without a shader, ``BaseTexturePy(..., cutout=True)`` does the same for the
-  texels with alpha 0, and for the spaces of a text texture.
-- The shader of a cutout runs once more on the cells of the quad that nothing
-  hides yet, to know if they are empty. Keep it short when many sprites cover
-  each other.
+- **The material decides what is drawn, and it must be a cutout.**
+  ``TT3DSprite.texture_material(rc, texture)`` adds one without a shader: two
+  texels per cell, and the texels with alpha 0 hide nothing. For your own
+  shader, give ``ShaderPy`` the arguments ``cutout=True``,
+  ``blend_mode="alpha_blend"`` and ``glyph_policy="replace_from_shader"``, and
+  sample the texture at ``tt_TexCoord0`` and ``tt_TexCoord1``: they cover the
+  current frame only, so the shader does not need the frame number.
+- **The first row of the texture is the top of the picture**, as in an image
+  file. (A plain quad such as ``Prefab3D.unitary_square`` has the first row at
+  the bottom.)
+- ``position`` and ``size`` write the transform of the node. Use them, or
+  ``set_local_transform``, not both.
+- One value for one sprite (a tint, a flash): ``sprite.set_uniform``, see
+  `One value for one node`_.
+- A cutout shader runs once more on the cells of the quad that nothing hides
+  yet, to know if they are empty. Keep it short when many sprites cover each
+  other.
 - Two sprites of the transparent pass that overlap: the nearest one wins each
   cell it draws in. On the cells of its outline, its empty half shows the
   opaque scene, not the sprite behind.
@@ -938,8 +1035,43 @@ What to know:
   a material that is already in the buffer.
 
 The rules of the rasterizer are in *Cutout materials* in :doc:`low_level_api`.
-Working reference: ``demos/3d/sprite_wood.py``, a wood of 120 sprites where
-``c`` turns the cutout off and on.
+Working reference: ``demos/3d/sprite_wood.py``, a wood of 120 sprite nodes on
+three tree drawings, where ``c`` turns the cutout off and on.
+
+Nodes that face the camera
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Every 3D node has a ``billboard`` property. With it, the engine replaces the
+rotation of the node at each render: nothing is computed in Python, and the
+node keeps facing the camera when the camera moves.
+
+.. code-block:: python
+
+    halo = Prefab3D.unitary_square()
+    halo.billboard = "screen"
+    self.rc.append_root(halo)
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Value
+     - Effect
+   * - ``"upright"``
+     - The node turns around its Y axis only, and stays vertical when the
+       camera looks up or down: characters, trees, pickups on a floor.
+   * - ``"screen"``
+     - The node is always parallel to the screen: particles, halos, labels.
+   * - ``None``
+     - Default: the node follows its transform.
+
+- The position and the scale of the transform are kept; only its rotation is
+  replaced.
+- The geometry turns around the origin of the node. Build it around the point
+  that must not move: a quad from ``(-0.5, 0)`` to ``(0.5, 1)`` stands on its
+  position. ``TT3DSprite`` does this from its ``anchor``.
+- The children of the node are not turned: give each its own ``billboard``.
+- The property can be changed at any time, before or after the node is added.
 
 Lat-long UV sphere
 ^^^^^^^^^^^^^^^^^^

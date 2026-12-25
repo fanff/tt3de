@@ -2,18 +2,23 @@
 """Sprite wood: a night walk through a wood where every tree is one flat quad.
 
 - **c**: turn the cutout of the sprites off and on;
+- **l**: lightning;
 - **left / right**: turn;
 - **space**: stop, and walk again.
 
-Each tree is a small picture typed in this file, drawn on a single quad that
-turns to face the camera. The texels around the drawing are empty. The sprite
-materials are *cutouts* (``cutout=True``): the rasterizer drops the cells a
-sprite leaves empty, so the trunks behind show between the branches, and the
-moon shows through the whole wood.
+Each tree is a small picture typed in this file, shown by a ``TT3DSprite``: one
+quad that faces the camera by itself. The texels around the drawing are empty.
+The sprite materials are *cutouts* (``cutout=True``): the rasterizer drops the
+cells a sprite leaves empty, so the trunks behind show between the branches, and
+the moon shows through the whole wood.
 
 Press ``c`` to see the same scene without it: the engine keeps one transparent
 surface per cell, so the empty part of the nearest quad hides every sprite
 behind it.
+
+There is one material per drawing. The color of each tree is a uniform of its
+node (``set_uniform``), and the fog and the lightning are global uniforms: one
+call for every shader of the scene.
 
 The camera does not move. The trees slide under it and come back at the other
 end of the wood, behind the fog.
@@ -32,6 +37,7 @@ from textual.widgets import Header
 from tt3de.prefab3d import Prefab3D
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import find_glyph_indices_py, materials  # type: ignore[reportMissingImports]
+from tt3de.tt_3dnodes import TT3DSprite
 from tt3de.ttsl.compiler import all_passes_compilation
 
 DEMO_TAGS = (
@@ -53,6 +59,8 @@ SPEED = 2.2  # world units per second
 TURN = 0.9  # radians per second while a key is held
 ROOM = 4.5  # the walker keeps this distance to the trees
 STEP = 0.05  # seconds: the walk is computed in steps of this duration
+
+FLASH = 0.5  # seconds of light after a lightning
 
 # One character is one texel; "." is empty.
 PALETTE = {
@@ -168,22 +176,25 @@ mmmmMMMmmmmm
 ....mmmm....
 """
 
-# drawing, height in the world, tints (the picture is multiplied by them)
+# drawing, height in the world, and two tints: the picture of each tree is
+# multiplied by a color between them
 TREES = [
-    (PINE, 5.6, [(1.0, 1.0, 1.0), (0.8, 1.0, 0.9)]),
-    (BIRCH, 5.2, [(1.0, 1.0, 1.0), (1.0, 0.85, 0.8)]),
-    (BARE, 4.4, [(1.0, 1.0, 1.0)]),
-    (FERN, 0.9, [(1.0, 1.0, 1.0), (0.8, 0.9, 0.6)]),
+    (PINE, 5.6, ((1.0, 1.0, 1.0), (0.7, 1.0, 0.85))),
+    (BIRCH, 5.2, ((1.0, 1.0, 1.0), (1.0, 0.8, 0.7))),
+    (BARE, 4.4, ((1.0, 1.0, 1.0), (0.8, 0.8, 0.9))),
+    (FERN, 0.9, ((1.0, 1.0, 1.0), (0.75, 0.9, 0.55))),
 ]
 
 # Empty texels return alpha 0 for their half of the cell. A cell with two empty
 # halves is dropped by the rasterizer, as the material is a cutout.
+# u_fog, u_night and u_flash are the same for every shader of the scene: they are
+# global uniforms. u_tint is set per tree, on its node.
 SPRITE_SRC = """
 def sprite(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:
     top: vec4 = tt_texture(u_tex, tt_TexCoord0)
     low: vec4 = tt_texture(u_tex, tt_TexCoord1)
     fog: float = clamp(1.0 - length(tt_ViewPos) / u_fog, 0.0, 1.0)
-    lit: float = fog * fog
+    lit: float = clamp(fog * fog + u_flash * fog, 0.0, 1.0)
     front: vec4 = vec4(0.0, 0.0, 0.0, 0.0)
     back: vec4 = vec4(0.0, 0.0, 0.0, 0.0)
     if top.w > 0.5:
@@ -209,20 +220,20 @@ def ground(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:
     fog1: float = clamp(1.0 - length(tt_TexCoord1) / u_fog, 0.0, 1.0)
     moss_rgb0: vec3 = mix(vec3(0.07, 0.15, 0.10), vec3(0.16, 0.26, 0.13), moss0)
     moss_rgb1: vec3 = mix(vec3(0.07, 0.15, 0.10), vec3(0.16, 0.26, 0.13), moss1)
-    rgb0: vec3 = mix(u_night, moss_rgb0, fog0 * fog0)
-    rgb1: vec3 = mix(u_night, moss_rgb1, fog1 * fog1)
+    rgb0: vec3 = mix(u_night, moss_rgb0, clamp(fog0 * fog0 + u_flash * fog0, 0.0, 1.0))
+    rgb1: vec3 = mix(u_night, moss_rgb1, clamp(fog1 * fog1 + u_flash * fog1, 0.0, 1.0))
     return (vec4(rgb0.x, rgb0.y, rgb0.z, 1.0), vec4(rgb1.x, rgb1.y, rgb1.z, 1.0), 0)
 """
 
 
 def texels(drawing: str) -> tuple[int, int, list[tuple[int, int, int, int]]]:
-    """Width, height and RGBA texels of a drawing, bottom row first (``v = 0``)."""
+    """Width, height and RGBA texels of a drawing, the top row first."""
     rows = drawing.strip("\n").split("\n")
     width = len(rows[0])
     assert all(len(row) == width for row in rows), "every row has the same width"
     pixels = [
         (*PALETTE[char], 255) if char != "." else (0, 0, 0, 0)
-        for row in reversed(rows)
+        for row in rows
         for char in row
     ]
     return width, len(rows), pixels
@@ -254,11 +265,23 @@ class SpriteWood(TT3DViewStandAlone):
         self.yaw = 0.0
         self.walked = glm.vec2(0.0, 0.0)
         self.clock = 0.0
+        self.lightning_at = -FLASH
+
+        # The same for every shader of the scene, the ones added below included.
+        self.rc.set_global_uniform("u_fog", FOG)
+        self.rc.set_global_uniform("u_night", NIGHT)
+        self.rc.set_global_uniform("u_flash", 0.0)
 
         self.sprite_shader = all_passes_compilation(
             SPRITE_SRC,
             "sprite",
-            {"u_tex": int, "u_fog": float, "u_night": glm.vec3, "u_tint": glm.vec3},
+            {
+                "u_tex": int,
+                "u_fog": float,
+                "u_night": glm.vec3,
+                "u_tint": glm.vec3,
+                "u_flash": float,
+            },
         )
         self.sprite_materials: list[int] = []
 
@@ -278,35 +301,52 @@ class SpriteWood(TT3DViewStandAlone):
         )
         self.rc.append_root(ground)
 
-        moon = self.add_sprite(MOON, (1.0, 1.0, 1.0), fog=1e9)
-        self.moon = self.quad(moon)
+        # The moon is far away: it does not move when the walker does, and the fog
+        # does not reach it. That is a value of its node, not another material.
+        self.moon = TT3DSprite(
+            material_id=self.add_sprite_material(MOON),
+            size=(11.0, 11.0),
+            position=glm.vec3(34.0, 26.0, 90.0),
+        )
+        self.moon.set_uniform("u_fog", 1e9)
+        self.rc.append_root(self.moon)
 
-        # [quad, place in the wood, width, height]
-        self.trees: list[list] = []
+        # [sprite, place in the wood]
+        self.trees: list[tuple[TT3DSprite, glm.vec2]] = []
         kinds = [
-            (texels(drawing)[:2], height, [self.add_sprite(drawing, t) for t in tints])
+            (texels(drawing)[:2], height, self.add_sprite_material(drawing), tints)
             for drawing, height, tints in TREES
         ]
         for index in range(ROWS * ROWS):
             # three trees for one fern, on a grid with some disorder
-            (cols, rows), height, mats = kinds[(index * 7) % 13 % len(kinds)]
+            (cols, rows), height, material, tints = kinds[(index * 7) % 13 % len(kinds)]
             height *= 0.8 + 0.5 * scatter(index + 300)
             place = glm.vec2(
                 (index % ROWS + scatter(index)) * WOOD / ROWS,
                 (index // ROWS + scatter(index + 100)) * WOOD / ROWS,
             )
-            quad = self.quad(mats[index % len(mats)])
-            self.trees.append([quad, place, height * cols / rows, height])
+            # a sprite stands on its position and turns to the camera by itself
+            tree = TT3DSprite(material_id=material, size=(height * cols / rows, height))
+            # one material per drawing: the color of this tree is a value of its node
+            tree.set_uniform(
+                "u_tint",
+                glm.mix(glm.vec3(*tints[0]), glm.vec3(*tints[1]), scatter(index + 500)),
+            )
+            self.rc.append_root(tree)
+            self.trees.append((tree, place))
 
     def add_ground(self) -> int:
         bytecode, registers = all_passes_compilation(
             GROUND_SRC,
             "ground",
-            {"u_walked": glm.vec2, "u_fog": float, "u_night": glm.vec3},
+            {
+                "u_walked": glm.vec2,
+                "u_fog": float,
+                "u_night": glm.vec3,
+                "u_flash": float,
+            },
         )
         registers.set_variable("u_walked", glm.vec2(0.0, 0.0))
-        registers.set_variable("u_fog", FOG)
-        registers.set_variable("u_night", NIGHT)
         shader = materials.ShaderPy(
             bytecode,
             default_glyph=find_glyph_indices_py("▀"),
@@ -316,8 +356,8 @@ class SpriteWood(TT3DViewStandAlone):
         self.ground_material = self.rc.material_buffer.add_shader(shader)
         return self.ground_material
 
-    def add_sprite(self, drawing: str, tint, fog: float = FOG) -> int:
-        """A cutout material that draws ``drawing``; it goes in the transparent pass."""
+    def add_sprite_material(self, drawing: str) -> int:
+        """A cutout material that draws ``drawing``, for sprites of the transparent pass."""
         width, height, pixels = texels(drawing)
         texture = self.rc.texture_buffer.add_texture(
             width, height, pixels, False, False, "nearest"
@@ -325,9 +365,7 @@ class SpriteWood(TT3DViewStandAlone):
         bytecode, template = self.sprite_shader
         registers = template.fork()
         registers.set_variable("u_tex", texture)
-        registers.set_variable("u_fog", fog)
-        registers.set_variable("u_night", NIGHT)
-        registers.set_variable("u_tint", glm.vec3(*tint))
+        registers.set_variable("u_tint", glm.vec3(1.0, 1.0, 1.0))
         shader = materials.ShaderPy(
             bytecode,
             default_glyph=find_glyph_indices_py("▀"),
@@ -343,20 +381,14 @@ class SpriteWood(TT3DViewStandAlone):
         self.sprite_materials.append(material)
         return material
 
-    def quad(self, material: int):
-        """A sprite: one quad in the transparent pass, placed at each frame."""
-        quad = Prefab3D.unitary_square()
-        quad.material_id = material
-        quad.transparent = True
-        self.rc.append_root(quad)
-        return quad
-
     async def on_event(self, event: events.Event) -> None:
         await super().on_event(event)
         if not isinstance(event, events.Key):
             return
         if event.key == "c":
             self.set_cutout(not self.cutout)
+        elif event.key == "l":
+            self.lightning_at = self.time_since_start()
         elif event.key == "space":
             self.walking = not self.walking
         elif event.key in ("left", "right"):
@@ -389,29 +421,15 @@ class SpriteWood(TT3DViewStandAlone):
         if self.walking:
             self.camera.set_yaw_pitch(self.yaw, 0.03 * sin(until * 2.6))
 
-        # A sprite stands up and faces the view plane.
-        facing = glm.rotate(self.yaw, glm.vec3(0, 1, 0))
         half = WOOD / 2
-        for quad, place, width, height in self.trees:
+        for tree, place in self.trees:
             x = (place.x - self.walked.x) % WOOD - half
             z = (place.y - self.walked.y) % WOOD - half
             # the walker goes around a tree: it stays at arm's length, and turns aside
             near = max(sqrt(x * x + z * z), 0.01)
             if near < ROOM:
                 x, z = x * ROOM / near, z * ROOM / near
-            quad.set_local_transform(
-                glm.translate(glm.vec3(x, 0.0, z))
-                * facing
-                * glm.scale(glm.vec3(width, height, 1.0))
-                * glm.translate(glm.vec3(-0.5, 0.0, 0.0))
-            )
-        # The moon is far away: it does not move when the walker does.
-        self.moon.set_local_transform(
-            glm.translate(glm.vec3(34.0, 26.0, 90.0))
-            * facing
-            * glm.scale(glm.vec3(11.0, 11.0, 1.0))
-            * glm.translate(glm.vec3(-0.5, 0.0, 0.0))
-        )
+            tree.position = glm.vec3(x, 0.0, z)
 
     def before_render_step(self) -> None:
         # Smooth fog: the default 4 bits per channel shows color bands. Done every
@@ -421,6 +439,10 @@ class SpriteWood(TT3DViewStandAlone):
         self.rc.material_buffer.set_shader_uniform(
             self.ground_material, "u_walked", self.walked
         )
+        # The lightning: one value for the ground and every tree.
+        since = self.time_since_start() - self.lightning_at
+        flash = max(0.0, 1.0 - since / FLASH) if since >= 0.0 else 0.0
+        self.rc.set_global_uniform("u_flash", flash * flash)
 
     def post_render_step(self) -> None:
         state = "on " if self.cutout else "off"

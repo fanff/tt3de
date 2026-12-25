@@ -23,6 +23,21 @@ This includes:
 The transform buffer is consulted during the **Project & Clip** phase to position
 all geometry correctly on screen.
 
+A node can be a **billboard**: ``transform_buffer.set_node_billboard(node_id, mode)``
+with ``"upright"``, ``"screen"`` or ``None``, and ``get_node_billboard(node_id)``.
+During **Project & Clip**, the rotation part of the model-view matrix of such a
+node is replaced, so its 3D geometry (polygons, lines, points) faces the camera;
+the position and the scale of each axis are kept.
+
+- ``"screen"``: the axes of the node are the axes of the view.
+- ``"upright"``: the Y axis of the node keeps its direction, and the node turns
+  around it. When that axis points at the camera, the node is drawn as
+  ``"screen"``.
+
+The mode belongs to the node slot and is reset when the slot is released. The
+nodes use it through ``TT3DNode.billboard``: see *Nodes that face the camera*
+in :doc:`high_level_api`.
+
 
 Geometry Buffer
 ^^^^^^^^^^^^^^^
@@ -41,6 +56,10 @@ Contents typically include:
 Notes:
 
 - Index **0** of the Geometry Buffer is reserved and intentionally ignored. It is never rendered by the `render_primitive` function.
+- ``vertex_buffer.set_uvs(start, uvs)`` rewrites the UV of triangles that are
+  already in the buffer (``uvs`` is a list of three ``(u, v)`` per triangle,
+  ``start`` the index ``add_uvs`` or ``add_uv`` returned for the first one). ``TT3DSprite``
+  uses it to change the frame of a sprite sheet without touching the mesh.
 
 
 Primitive Buffer
@@ -266,8 +285,8 @@ behind stays, or comes later, in any order of the primitives.
 one thread, on every fragment that reaches the depth test in front of what is
 already there. Then the winner of the cell is shaded as usual. With many sprites
 over each other, the test is the larger part: in ``demos/3d/sprite_wood.py``
-(about 120 sprites, 120x40 cells) a frame takes 3.7 ms with the cutout and
-1.9 ms without. Scenes that have no cutout material pay nothing.
+(about 120 sprites, 120x40 cells) a frame takes 7.2 ms with the cutout and
+3.4 ms without. Scenes that have no cutout material pay nothing.
 
 ``raster_all_py`` needs the buffers that the materials read. ``RustRenderContext``
 passes them. In your own pipeline:
@@ -415,7 +434,6 @@ and ``demos/3d/ttsl_fog.py`` is:
     bytecode, reg_settings = all_passes_compilation(
         SHADER_SRC, "my_shader", {GLOBAL_VAR_TT_TIME: float}
     )
-    _ty, time_reg = reg_settings.var_name_to_registers[GLOBAL_VAR_TT_TIME]
 
     # slot-0 sentinel fill (do not run TTSL on cleared cells)
     self.rc.material_buffer.add_static(
@@ -424,40 +442,46 @@ and ``demos/3d/ttsl_fog.py`` is:
 
     shader_mat = materials.ShaderPy(
         bytecode,
-        time_f32_reg=time_reg,
         default_glyph=find_glyph_indices_py("█"),
         register_seed=reg_settings.get_register_list(),
+        ssa_json=reg_settings.ssa_json(),
     )
     self._shader_mat_id = self.rc.material_buffer.add_shader(shader_mat)
 
-Optional ``ShaderPy`` keyword fields mirror the TTSL uniforms / per-pixel
-inputs they feed: ``time_f32_reg``, ``delta_time_f32_reg``, ``frame_i32_reg``,
-``resolution_v2_reg``, ``near_f32_reg``, ``far_f32_reg``,
-``front_facing_bool_reg``, ``frag_depth_f32_reg``, ``line_coord_f32_reg``,
-``point_coord_v2_reg``. Each register index comes from
+The engine uniforms ``tt_Time``, ``tt_DeltaTime``, ``tt_Frame``,
+``tt_Resolution``, ``tt_Near`` and ``tt_Far`` are found by their name in the
+compiled shader. The ``ShaderPy`` keyword fields ``time_f32_reg``,
+``delta_time_f32_reg``, ``frame_i32_reg``, ``resolution_v2_reg``,
+``near_f32_reg`` and ``far_f32_reg`` are optional: give one only to use another
+register than the one of the name. The fields of the per-pixel inputs
+(``front_facing_bool_reg``, ``frag_depth_f32_reg``, ``line_coord_f32_reg``,
+``point_coord_v2_reg``) are unchanged. A register index comes from
 ``reg_settings.var_name_to_registers[<name>]`` after compilation.
 
 ``cutout=True`` makes the cells where the shader returns alpha 0 for both halves
 hide nothing: see `Cutout materials`_.
 
-In-place uniform updates avoid rebuilding the material:
+**Engine uniforms for all the shaders.** Two calls of the material buffer feed
+every shader that declares the names:
 
 .. code-block:: python
 
-    def before_render_step(self):
-        self.rc.material_buffer.set_shader_time(
-            self._shader_mat_id, float(self.time_since_start())
-        )
+    material_buffer.set_clock(time_seconds, delta_time_seconds, frame)  # tt_Time, tt_DeltaTime, tt_Frame
+    material_buffer.set_camera_clip(near, far)                          # tt_Near, tt_Far
 
-Matching helpers: ``set_shader_time``, ``set_shader_delta_time``,
-``set_shader_frame``, ``set_shader_resolution``, ``set_shader_near``,
-``set_shader_far``. These update **seed / uniform** registers only —
-per-pixel inputs such as ``tt_FragCoord`` are written by the runtime each
-shaded cell.
+``RustRenderContext.render`` calls ``set_camera_clip`` with the camera it gets,
+and ``RustRenderContext.set_clock(time)`` computes the delta and the frame
+number; ``TT3DViewStandAlone`` calls it before each frame. A shader added later
+gets the current values when it is added. ``tt_Resolution`` is set by the
+renderer to the size of the buffer it draws.
 
-``tt_Resolution`` needs none of this: the renderer sets it to the size of the
-buffer it draws. Call ``set_shader_resolution`` only to give another value; the
-renderer then leaves it alone for this material.
+**One material on its own values.** ``set_shader_time``,
+``set_shader_delta_time``, ``set_shader_frame``, ``set_shader_resolution``,
+``set_shader_near`` and ``set_shader_far`` write the value of one material.
+After such a call the engine leaves that value alone for this material:
+``set_clock`` and ``set_camera_clip`` skip it. These update **seed / uniform**
+registers only — per-pixel inputs such as ``tt_FragCoord`` are written by the
+runtime each shaded cell.
 
 User-defined uniforms (any name other than the ``tt_*`` engine list) flow
 through the ``register_seed`` snapshot. ``demos/3d/ttsl_fog.py`` reuses one
@@ -467,6 +491,44 @@ bytecode across three materials by cloning ``RegisterSettings``, calling
 after ``add_shader``, call
 ``material_buffer.set_shader_uniform(material_id, "u_albedo", glm.vec3(...))``:
 see *Changing a uniform at run time* in :doc:`high_level_api`.
+
+A uniform has up to three sources. For each shaded cell, the first one that
+exists is used:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 42 40
+
+   * - Source
+     - Call on ``material_buffer``
+     - Scope
+   * - Node
+     - ``set_node_uniform(material_id, node_id, name, value)``,
+       ``get_node_uniform``, ``clear_node_uniforms(material_id, node_id, name=None)``
+     - The cells of one node drawn with this material.
+   * - Material
+     - ``set_shader_uniform(material_id, name, value)``
+     - One material.
+   * - Global
+     - ``set_global_uniform(name, value)``, ``get_global_uniform``,
+       ``global_uniforms()``, ``remove_global_uniform(name)``
+     - Every shader that declares ``name``, also the ones added later.
+
+- Material and global values share one slot per material: the last call of the
+  two wins.
+- A node value is stored with the material and the node id. It is checked when
+  it is set (``KeyError`` for an unknown name, ``TypeError`` for another type,
+  ``ValueError`` when the material is not a shader), and written in the
+  registers before the shader runs on a cell of that node. A material where no
+  node has a value takes the same path as before.
+- Node ids are reused: clear the values of a node when it is removed. The
+  nodes of ``tt3de.tt_2dnodes`` and ``tt3de.tt_3dnodes`` do it
+  (``node.set_uniform``, see *One value for one node* in
+  :doc:`high_level_api`).
+- ``set_global_uniform`` checks all the shaders first: when one declares the
+  name with another type, ``TypeError`` is raised and nothing is written.
+  ``add_shader`` raises it for a new shader that does not agree with a global
+  value.
 
 Debug helpers
 ^^^^^^^^^^^^^
