@@ -53,6 +53,10 @@ pub fn polygon3d_as_primitive_triangles<const PIXCOUNT: usize, DEPTHACC: Number>
 
     vertex_buffer.apply_mv(&mv, p_start, p_end);
 
+    // One buffer for all the triangles of the polygon, emptied before each: the clipper
+    // only appends to it, and a new one is 1.3 kB to fill for every triangle.
+    let mut output_buffer: SmallTriangleBuffer<12> = SmallTriangleBuffer::new();
+
     for triangle_id in 0..polygon.triangle_count {
         let (pa_idx, pb_idx, pc_idx, normal) = triangle_buffer.get_triangle(t_start + triangle_id);
 
@@ -84,7 +88,7 @@ pub fn polygon3d_as_primitive_triangles<const PIXCOUNT: usize, DEPTHACC: Number>
         let vc_clip = perspective_matrix * vc;
 
         // clip the triangle
-        let mut output_buffer: SmallTriangleBuffer<12> = SmallTriangleBuffer::new();
+        output_buffer.clear();
         tomato_clip_triangle_to_clip_space(
             &va_clip,
             &vb_clip,
