@@ -8,6 +8,9 @@ pub struct UVBuffer<UVACC: Number> {
     pub uv_size: usize,
     /// Released ranges, counted in triplets like `uv_size`.
     free: FreeRanges,
+    /// Number of triplets a fixed buffer accepts.
+    max_size: usize,
+    growable: bool,
 }
 
 impl Default for UVBuffer<f32> {
@@ -16,13 +19,37 @@ impl Default for UVBuffer<f32> {
     }
 }
 impl<UVACC: Number> UVBuffer<UVACC> {
-    /// Create a new UVBuffer with a given initial capacity
+    /// Create a new UVBuffer with room for `initial_capacity` triplets. It grows when it
+    /// is full, unless [`Self::set_growable`] says otherwise.
     pub fn new(initial_capacity: usize) -> Self {
         UVBuffer {
             uv_array: Vec::with_capacity(initial_capacity * 3), // Each "UV" is a triplet
             uv_size: 0,
             free: FreeRanges::new(),
+            max_size: initial_capacity,
+            growable: true,
         }
+    }
+
+    /// `false` limits the buffer to the capacity it was created with: see
+    /// [`Self::has_room`].
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    pub fn is_growable(&self) -> bool {
+        self.growable
+    }
+
+    /// Number of triplets the buffer was created for: the limit of a fixed buffer.
+    pub fn capacity(&self) -> usize {
+        self.max_size
+    }
+
+    /// `true` when `count` more contiguous triplets can be taken. Always the case for a
+    /// growable buffer; the methods that add triplets do not check it themselves.
+    pub fn has_room(&self, count: usize) -> bool {
+        self.growable || self.free.can_take(count) || self.uv_size + count <= self.max_size
     }
 
     /// Reserves `count` contiguous UV triplets and returns the index of the first one:
@@ -125,5 +152,22 @@ mod tests {
         assert_eq!(buffer.uv_array.len(), 9);
         // a plain append lands after what is left
         assert_eq!(buffer.add_uv(&vec2(0.0, 0.0), &vec2(0.0, 0.0), &vec2(0.0, 0.0)), 3);
+    }
+
+    #[test]
+    fn only_a_fixed_buffer_runs_out_of_room() {
+        let mut buffer: UVBuffer<f32> = UVBuffer::new(4);
+        assert!(buffer.has_room(100));
+        buffer.set_growable(false);
+        assert!(buffer.has_room(4));
+        assert!(!buffer.has_room(5));
+
+        let first = buffer.alloc(3);
+        buffer.alloc(1);
+        assert!(!buffer.has_room(1));
+        // a released range counts as room, for what fits in it
+        assert!(buffer.release(first, 3));
+        assert!(buffer.has_room(3));
+        assert!(!buffer.has_room(4));
     }
 }

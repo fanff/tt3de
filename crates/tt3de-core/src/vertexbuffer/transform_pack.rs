@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use nalgebra_glm::{Mat4, Vec3};
 
+use crate::growth::grown_capacity;
+
 /// How a 3D node turns to the camera, whatever the rotation of its transform.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Billboard {
@@ -17,9 +19,9 @@ pub enum Billboard {
 }
 
 pub struct TransformPack {
-    pub model_transforms: Box<[Mat4]>,
+    pub model_transforms: Vec<Mat4>,
     /// One per node, see [`TransformPack::set_node_billboard`].
-    billboards: Box<[Billboard]>,
+    billboards: Vec<Billboard>,
     /// Number of nodes whose billboard is not [`Billboard::Off`].
     billboard_count: usize,
     pub view_matrix_2d: Mat4,
@@ -27,20 +29,25 @@ pub struct TransformPack {
     pub projection_matrix_3d: Mat4,
     pub environment_light: Vec3,
 
+    /// Number of transforms that fit; it changes when a growable pack grows.
     pub max_node_count: usize,
     pub current_count: usize,
+    /// Take more room when full.
+    growable: bool,
     /// Slots below `current_count` whose node was removed; reused lowest first.
     free: BTreeSet<usize>,
 }
 
 impl TransformPack {
+    /// A pack with room for `max_node` transforms. It grows when it is full, unless
+    /// [`Self::set_growable`] says otherwise.
     pub fn new(max_node: usize) -> Self {
         let v3 = Vec3::zeros();
-        let node_tr = vec![Mat4::identity(); max_node].into_boxed_slice();
+        let node_tr = vec![Mat4::identity(); max_node];
 
         TransformPack {
             model_transforms: node_tr,
-            billboards: vec![Billboard::Off; max_node].into_boxed_slice(),
+            billboards: vec![Billboard::Off; max_node],
             billboard_count: 0,
             view_matrix_2d: Mat4::identity(),
             view_matrix_3d: Mat4::identity(),
@@ -48,8 +55,18 @@ impl TransformPack {
             environment_light: v3,
             max_node_count: max_node,
             current_count: 0,
+            growable: true,
             free: BTreeSet::new(),
         }
+    }
+
+    /// `false` keeps the capacity as it is: a full pack then takes no new transform.
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    pub fn is_growable(&self) -> bool {
+        self.growable
     }
 
     pub fn clear(&mut self) {
@@ -59,9 +76,10 @@ impl TransformPack {
         self.billboard_count = 0;
     }
 
-    /// `true` when [`Self::add_node_transform`] has no slot left.
+    /// `true` when [`Self::add_node_transform`] has no slot left, which only happens to
+    /// a fixed pack.
     pub fn is_full(&self) -> bool {
-        self.free.is_empty() && self.current_count >= self.max_node_count
+        !self.growable && self.free.is_empty() && self.current_count >= self.max_node_count
     }
 
     /// Number of transforms in use.
@@ -91,7 +109,13 @@ impl TransformPack {
             return node_id;
         }
         if self.current_count >= self.max_node_count {
-            return self.current_count;
+            if !self.growable {
+                return self.current_count;
+            }
+            self.max_node_count = grown_capacity(self.max_node_count, self.current_count + 1);
+            self.model_transforms
+                .resize(self.max_node_count, Mat4::identity());
+            self.billboards.resize(self.max_node_count, Billboard::Off);
         }
         self.model_transforms[self.current_count] = m4;
         self.current_count += 1;
@@ -208,6 +232,7 @@ mod tests {
     #[test]
     fn removed_slots_are_reused_lowest_first() {
         let mut pack = TransformPack::new(4);
+        pack.set_growable(false);
         for _ in 0..4 {
             pack.add_node_transform(Mat4::identity());
         }
@@ -227,6 +252,20 @@ mod tests {
         assert_eq!(pack.get_node_transform(0), &moved);
         assert_eq!(pack.add_node_transform(Mat4::identity()), 2);
         assert!(pack.is_full());
+    }
+
+    #[test]
+    fn a_growable_pack_takes_more_transforms_than_its_first_capacity() {
+        let mut pack = TransformPack::new(2);
+        let moved = Mat4::new_scaling(3.0);
+        assert_eq!(pack.add_node_transform(moved), 0);
+        for expected in 1..20 {
+            assert!(!pack.is_full());
+            assert_eq!(pack.add_node_transform(Mat4::identity()), expected);
+        }
+        assert_eq!(pack.used_count(), 20);
+        assert!(pack.max_node_count >= 20);
+        assert_eq!(pack.get_node_transform(0), &moved);
     }
 
     #[test]

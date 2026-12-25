@@ -79,7 +79,7 @@ class Test_AddTextTexture(unittest.TestCase):
 
 class Test_FullBuffer(unittest.TestCase):
     def test_one_texture_too_many_is_a_value_error(self):
-        buffer = TextureBufferPy(32)
+        buffer = TextureBufferPy(32, growable=False)
         pixels = [(1, 2, 3, 4)]
         for _ in range(32):
             idx = buffer.add_texture(1, 1, pixels)

@@ -1,5 +1,6 @@
 use super::texturebuffer::texture_buffer::TextureBuffer;
 use super::texturebuffer::RGBA;
+use crate::growth::grown_capacity;
 use crate::vertexbuffer::uv_buffer::UVBuffer;
 use crate::{
     drawbuffer::blend::{BlendMode, GlyphPolicy},
@@ -35,9 +36,12 @@ pub mod noise_mat;
 use noise_mat::*;
 
 pub struct MaterialBuffer {
+    /// Number of materials that fit; it changes when a growable buffer grows.
     pub max_size: usize,
     pub current_size: usize,
-    pub mats: Box<[Material]>,
+    pub mats: Vec<Material>,
+    /// Take more room when full.
+    growable: bool,
     /// Uniforms given to every shader that declares them: see
     /// [`MaterialBuffer::set_global_uniform`].
     globals: Vec<(String, UniformValue)>,
@@ -49,24 +53,57 @@ pub struct MaterialBuffer {
 }
 
 impl MaterialBuffer {
+    /// A buffer with room for `max_size` materials. It grows when it is full, unless
+    /// [`Self::set_growable`] says otherwise.
     pub fn new(max_size: usize) -> Self {
-        let mats = vec![Material::DoNothing {}; max_size].into_boxed_slice();
+        let mats = vec![Material::DoNothing {}; max_size];
         MaterialBuffer {
             max_size,
             current_size: 0,
             mats,
+            growable: true,
             globals: Vec::new(),
             clock: None,
             camera_clip: None,
         }
     }
+
+    /// `false` keeps the capacity as it is: adding to a full buffer then panics, so
+    /// check [`Self::is_full`] first.
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    pub fn is_growable(&self) -> bool {
+        self.growable
+    }
+
+    /// `true` when the `add_*` methods have no slot left, which only happens to a fixed
+    /// buffer.
+    pub fn is_full(&self) -> bool {
+        !self.growable && self.current_size >= self.max_size
+    }
+
     pub fn clear(&mut self) {
         self.current_size = 0;
     }
+
     /// Adds a material. A shader gets the global uniforms it declares with a type that
     /// fits (see [`MaterialBuffer::set_global_uniform`]); use
     /// [`MaterialBuffer::global_uniform_mismatch`] before to refuse the others.
+    ///
+    /// The material takes the next slot, which grows a growable buffer when needed.
+    /// Panics when a fixed buffer is full: check [`MaterialBuffer::is_full`] first.
     pub fn add_material(&mut self, mut mat: Material) -> usize {
+        if self.current_size >= self.max_size {
+            assert!(
+                self.growable,
+                "material buffer is full ({} slots)",
+                self.max_size
+            );
+            self.max_size = grown_capacity(self.max_size, self.current_size + 1);
+            self.mats.resize(self.max_size, Material::DoNothing {});
+        }
         if let Material::Shader(shader) = &mut mat {
             for (name, value) in &self.globals {
                 let _ = shader.set_uniform(name, *value);
@@ -206,8 +243,7 @@ impl MaterialBuffer {
     }
 
     pub fn add_static(&mut self, front_color: RGBA, back_color: RGBA, glyph_idx: u8) -> usize {
-        let retur = self.current_size;
-        self.mats[self.current_size] = Material::StaticColor {
+        self.add_material(Material::StaticColor {
             front: true,
             back: true,
             glyph: true,
@@ -216,42 +252,26 @@ impl MaterialBuffer {
             glyph_idx,
             blend_mode: BlendMode::Replace,
             glyph_policy: GlyphPolicy::PreserveExisting,
-        };
-
-        self.current_size += 1;
-        retur
+        })
     }
     pub fn add_textured(&mut self, albedo_texture_idx: usize, glyph_idx: u8) -> usize {
-        self.mats[self.current_size] =
-            Material::Texture(Textured::new(albedo_texture_idx, glyph_idx));
-
-        self.current_size += 1;
-        self.current_size - 1
+        self.add_material(Material::Texture(Textured::new(
+            albedo_texture_idx,
+            glyph_idx,
+        )))
     }
 
     #[allow(dead_code)]
     fn add_noop(&mut self) -> usize {
-        let retur = self.current_size;
-        self.mats[self.current_size] = Material::DoNothing {};
-
-        self.current_size += 1;
-        retur
+        self.add_material(Material::DoNothing {})
     }
 
     pub fn add_debug_depth(&mut self, glyph_idx: u8) -> usize {
-        let retur = self.current_size;
-        self.mats[self.current_size] = Material::DebugDepth(DebugDepth::new(glyph_idx));
-
-        self.current_size += 1;
-        retur
+        self.add_material(Material::DebugDepth(DebugDepth::new(glyph_idx)))
     }
 
     pub fn add_debug_uv(&mut self, glyph_idx: u8) -> usize {
-        let retur = self.current_size;
-        self.mats[self.current_size] = Material::DebugUV(DebugUV::new(glyph_idx));
-
-        self.current_size += 1;
-        retur
+        self.add_material(Material::DebugUV(DebugUV::new(glyph_idx)))
     }
 }
 
@@ -312,6 +332,44 @@ pub fn apply_noise<T: Number>(noise: &NoiseMaterial, _pixinfo: &PixInfo<T>, u: f
     let noise_val = noise.get_noise_2d(u, v);
 
     (noise_val + 1.0) / 2.0
+}
+
+#[cfg(test)]
+mod test_capacity {
+    use super::{Material, MaterialBuffer};
+
+    #[test]
+    fn a_growable_buffer_takes_more_materials_than_its_first_capacity() {
+        let mut buffer = MaterialBuffer::new(2);
+        let first = buffer.add_debug_uv(7);
+        for expected in 1..20 {
+            assert!(!buffer.is_full());
+            assert_eq!(buffer.add_textured(0, 1), expected);
+        }
+        assert_eq!(buffer.current_size, 20);
+        assert!(buffer.max_size >= 20);
+        assert!(matches!(buffer.mats[first], Material::DebugUV(_)));
+    }
+
+    #[test]
+    fn a_fixed_buffer_gets_full() {
+        let mut buffer = MaterialBuffer::new(2);
+        buffer.set_growable(false);
+        buffer.add_debug_uv(7);
+        assert!(!buffer.is_full());
+        buffer.add_debug_uv(7);
+        assert!(buffer.is_full());
+        assert_eq!(buffer.max_size, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "material buffer is full (1 slots)")]
+    fn adding_to_a_full_fixed_buffer_panics() {
+        let mut buffer = MaterialBuffer::new(1);
+        buffer.set_growable(false);
+        buffer.add_debug_uv(7);
+        buffer.add_debug_uv(7);
+    }
 }
 
 #[cfg(test)]

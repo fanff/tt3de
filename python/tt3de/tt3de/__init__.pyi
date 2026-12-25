@@ -48,15 +48,26 @@ def glyph_indices(text: str) -> list[int]:
     ...
 
 class TextureBufferPy:
-    def __init__(self, max_size: int):
+    growable: bool
+
+    def __init__(self, max_size: int, growable: bool = True):
         """
         Initializes the texture buffer.
         Each Texture must be within self.max_texture_size size.
 
         Args:
-            max_size (int): The maximum number of textures that can be stored.
+            max_size (int): The number of textures the buffer has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``ValueError``.
         """
         self.max_texture_size = max_size
+        ...
+
+    def capacity(self) -> int:
+        """
+        Returns:
+            int: The number of textures that fit before the buffer grows or gets full.
+        """
         ...
 
     def add_texture(
@@ -197,11 +208,22 @@ class TextureBufferPy:
         ...
 
 class MaterialBufferPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the material buffer.
         Args:
-            max_size (int): The maximum number of materials that can be stored.
+            max_size (int): The number of materials the buffer has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``ValueError``.
+        """
+        ...
+
+    def capacity(self) -> int:
+        """
+        Returns:
+            int: The number of materials that fit before the buffer grows or gets full.
         """
         ...
 
@@ -419,12 +441,16 @@ class MaterialBufferPy:
         ...
 
 class GeometryBufferPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the geometry buffer.
 
         Args:
-            max_size (int): The maximum number of geometries that can be stored.
+            max_size (int): The number of geometries the buffer has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``RuntimeError``.
         """
         ...
 
@@ -609,14 +635,33 @@ class GeometryBufferPy:
         ...
 
 class VertexBufferPy:
-    def __init__(self, max_vertex_size=1024, max_uv_size=1024, max_vertex_2d_size=1024):
+    growable: bool
+
+    def __init__(
+        self,
+        max_vertex_size=1024,
+        max_uv_size=1024,
+        max_vertex_2d_size=1024,
+        growable: bool = True,
+    ):
         """
         Initializes the vertex buffer.
 
         Args:
-            max_vertex_size (int): The maximum number of 3D vertices that can be stored.
-            max_uv_size (int): The maximum number of UV sets that can be stored.
-            max_vertex_2d_size (int): The maximum number of 2D vertices that can be stored.
+            max_vertex_size (int): The number of 3D vertices there is room for at first.
+            max_uv_size (int): The number of UV triplets there is room for at first. A
+                triangle takes one triplet.
+            max_vertex_2d_size (int): The number of 2D vertices there is room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``ValueError``.
+        """
+        ...
+
+    def get_uv_capacity(self) -> int:
+        """
+        Returns:
+            int: The number of UV triplets the buffer was created for, which is the
+                limit of a buffer that is not growable.
         """
         ...
 
@@ -792,12 +837,16 @@ class VertexBufferPy:
         ...
 
 class TransformPackPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the transform pack.
 
         Args:
-            max_size (int): The maximum number of transforms that can be stored.
+            max_size (int): The number of transforms the pack has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: ``add_node_transform`` raises ``RuntimeError``.
         """
         ...
 
@@ -1062,12 +1111,33 @@ class DrawingBufferPy:
         ...
 
 class PrimitiveBufferPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the primitive buffer.
 
         Args:
-            max_size (int): The maximum number of primitives that can be stored.
+            max_size (int): The number of primitives, drawn in one frame, the buffer has
+                room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the primitives that do not fit are dropped and
+                counted, and ``build_primitives_py`` raises ``RuntimeError``.
+        """
+        ...
+
+    def capacity(self) -> int:
+        """
+        Returns:
+            int: The number of primitives that fit before the buffer grows or gets full.
+        """
+        ...
+
+    def dropped_count(self) -> int:
+        """
+        Returns:
+            int: The number of primitives refused since the last ``clear`` because the
+                buffer was full. Always 0 for a growable buffer.
         """
         ...
 
@@ -1114,6 +1184,9 @@ def build_primitives_py(
 ) -> None:
     """
     Builds primitives from the geometry buffer into the primitive buffer.
+
+    Raises ``RuntimeError`` when the primitive buffer is not growable and some
+    primitives of the frame did not fit.
     """
     ...
 

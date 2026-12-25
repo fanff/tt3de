@@ -31,21 +31,23 @@ def insert_with_rollback(node: "TreeNode", rc: "RustRenderContext") -> None:
 
 
 def add_node_transform(rc: "RustRenderContext", matrix: glm.mat4) -> int:
-    """Take a slot of the transform buffer, or raise when there is none left."""
+    """Take a slot of the transform buffer, or raise when a fixed buffer has none left."""
     if rc.transform_buffer.is_full():
         raise RuntimeError(
             f"the transform buffer is full ({rc.transform_buffer.capacity()} nodes): "
-            "create the view or the render context with a larger transform_buffer_size"
+            "create the view or the render context with a larger transform_buffer_size, "
+            "or with auto_grow_buffers=True"
         )
     return rc.transform_buffer.add_node_transform(matrix)
 
 
 def check_geometry_room(rc: "RustRenderContext") -> None:
-    """Raise when the geometry buffer cannot take one more geometry."""
+    """Raise when a fixed geometry buffer cannot take one more geometry."""
     if rc.geometry_buffer.is_full():
         raise RuntimeError(
             f"the geometry buffer is full ({rc.geometry_buffer.capacity()} geometries): "
-            "create the view or the render context with a larger geometry_buffer_size"
+            "create the view or the render context with a larger geometry_buffer_size, "
+            "or with auto_grow_buffers=True"
         )
 
 

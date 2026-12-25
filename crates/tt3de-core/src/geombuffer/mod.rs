@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use crate::growth::grown_capacity;
+
 #[derive(Debug, Clone, Copy)]
 pub struct GeomReferences {
     pub node_id: usize,
@@ -94,26 +96,40 @@ pub enum GeomElement {
     Empty,
 }
 pub struct GeometryBuffer {
+    /// Number of geometries that fit; it changes when a growable buffer grows.
     pub max_size: usize,
-    pub content: Box<[GeomElement]>,
+    pub content: Vec<GeomElement>,
     pub current_size: usize,
+    /// Take more room when full.
+    growable: bool,
     /// Slots below `current_size` that hold [`GeomElement::Empty`]; reused lowest first.
     free: BTreeSet<usize>,
 }
 
 impl GeometryBuffer {
+    /// A buffer with room for `max_size` geometries. It grows when it is full, unless
+    /// [`Self::set_growable`] says otherwise.
     pub fn new(max_size: usize) -> Self {
         let content = vec![Polygon::default(); max_size]
             .into_iter()
             .map(GeomElement::Polygon2D)
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+            .collect::<Vec<_>>();
         Self {
             max_size,
             content,
             current_size: 0,
+            growable: true,
             free: BTreeSet::new(),
         }
+    }
+
+    /// `false` keeps the capacity as it is: a full buffer then adds nothing.
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    pub fn is_growable(&self) -> bool {
+        self.growable
     }
 
     pub fn clear(&mut self) {
@@ -121,9 +137,10 @@ impl GeometryBuffer {
         self.free.clear();
     }
 
-    /// `true` when the `add_*` methods have no slot left: they then add nothing.
+    /// `true` when the `add_*` methods have no slot left: they then add nothing. Only a
+    /// fixed buffer gets full.
     pub fn is_full(&self) -> bool {
-        self.free.is_empty() && self.current_size >= self.max_size
+        !self.growable && self.free.is_empty() && self.current_size >= self.max_size
     }
 
     /// Number of geometries in use.
@@ -147,15 +164,21 @@ impl GeometryBuffer {
         true
     }
 
-    /// Stores `elem` in a free slot, or at the end. When the buffer is full nothing is
-    /// stored and `current_size` is returned, which is not a valid index.
+    /// Stores `elem` in a free slot, or at the end, which grows a growable buffer. When a
+    /// fixed buffer is full nothing is stored and `current_size` is returned, which is
+    /// not a valid index.
     fn insert(&mut self, elem: GeomElement) -> usize {
         if let Some(geom_idx) = self.free.pop_first() {
             self.content[geom_idx] = elem;
             return geom_idx;
         }
         if self.current_size >= self.max_size {
-            return self.current_size;
+            if !self.growable {
+                return self.current_size;
+            }
+            self.max_size = grown_capacity(self.max_size, self.current_size + 1);
+            self.content
+                .resize_with(self.max_size, || GeomElement::Empty);
         }
         self.content[self.current_size] = elem;
         self.current_size += 1;
@@ -373,8 +396,20 @@ mod tests {
     }
 
     #[test]
+    fn a_growable_buffer_takes_more_geometries_than_its_first_capacity() {
+        let mut buffer = GeometryBuffer::new(2);
+        let ids: Vec<usize> = (0..20).map(|_| add(&mut buffer)).collect();
+        assert_eq!(ids, (0..20).collect::<Vec<_>>());
+        assert!(!buffer.is_full());
+        assert_eq!(buffer.used_count(), 20);
+        assert!(buffer.max_size >= 20);
+        assert!(matches!(buffer.content[0], GeomElement::Points2D(_)));
+    }
+
+    #[test]
     fn a_full_buffer_takes_geometries_again_after_a_removal() {
         let mut buffer = GeometryBuffer::new(2);
+        buffer.set_growable(false);
         add(&mut buffer);
         add(&mut buffer);
         assert!(buffer.is_full());

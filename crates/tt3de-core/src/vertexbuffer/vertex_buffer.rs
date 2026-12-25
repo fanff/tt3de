@@ -2,7 +2,7 @@ use std::mem::MaybeUninit;
 
 use nalgebra_glm::{Mat3, Mat4, Vec3, Vec4};
 
-use crate::free_ranges::FreeRanges;
+use crate::{free_ranges::FreeRanges, growth::grown_capacity};
 
 pub trait AllowedVec {
     fn zeros() -> Self;
@@ -28,10 +28,12 @@ pub struct VertexBuffer<T: AllowedVec> {
     data: Vec<MaybeUninit<VertexPair<T>>>, // contiguous storage
     len: usize,                            // number of initialized pairs
     free: FreeRanges,                      // released ranges below `len`
+    growable: bool,                        // take more room when full
 }
 
 impl<T: AllowedVec> VertexBuffer<T> {
-    /// Preallocate `cap` slots without initializing them.
+    /// Preallocate `cap` slots without initializing them. The buffer grows when it is
+    /// full, unless [`Self::set_growable`] says otherwise.
     pub fn with_capacity(cap: usize) -> Self {
         let mut data = Vec::with_capacity(cap);
         // Fill with uninitialized slots
@@ -40,7 +42,32 @@ impl<T: AllowedVec> VertexBuffer<T> {
             data,
             len: 0,
             free: FreeRanges::new(),
+            growable: true,
         }
+    }
+
+    /// `false` keeps the capacity as it is: a full buffer then refuses new vertices.
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    #[inline]
+    pub fn is_growable(&self) -> bool {
+        self.growable
+    }
+
+    /// Makes room for `needed` vertices in all. `false` when the buffer is fixed and too
+    /// small.
+    fn reserve_total(&mut self, needed: usize) -> bool {
+        if needed <= self.capacity() {
+            return true;
+        }
+        if !self.growable {
+            return false;
+        }
+        let capacity = grown_capacity(self.capacity(), needed);
+        self.data.resize_with(capacity, || MaybeUninit::uninit());
+        true
     }
     /// Current initialized length.
     #[inline]
@@ -58,9 +85,11 @@ impl<T: AllowedVec> VertexBuffer<T> {
         self.len == 0
     }
 
+    /// `true` when one more vertex cannot be appended: the buffer is fixed and its
+    /// capacity is used up.
     #[inline]
     pub fn is_full(&self) -> bool {
-        self.len == self.capacity()
+        !self.growable && self.len == self.capacity()
     }
     /// Convenient getters.
     #[inline]
@@ -95,8 +124,8 @@ impl<T: AllowedVec> VertexBuffer<T> {
 
     /// Reserves `count` contiguous vertices, set to zero, and returns the first index.
     ///
-    /// A released range is used when one fits; otherwise the buffer grows. `None` when
-    /// the buffer has no room left.
+    /// A released range is used when one fits; otherwise the vertices are taken at the
+    /// end, which grows a growable buffer. `None` when a fixed buffer has no room left.
     pub fn alloc(&mut self, count: usize) -> Option<usize> {
         if count == 0 {
             return Some(self.len);
@@ -104,7 +133,7 @@ impl<T: AllowedVec> VertexBuffer<T> {
         let start = match self.free.take(count) {
             Some(start) => start,
             None => {
-                if self.len + count > self.capacity() {
+                if !self.reserve_total(self.len + count) {
                     return None;
                 }
                 self.len += count;
@@ -140,7 +169,10 @@ impl VertexBuffer<Vec3> {
     }
     /// Add a vertex, returning its index.
     pub fn add_vertex(&mut self, vert: &Vec3) -> usize {
-        assert!(self.len < self.capacity(), "VertexBuffer capacity exceeded");
+        assert!(
+            self.reserve_total(self.len + 1),
+            "VertexBuffer capacity exceeded"
+        );
         self.data[self.len].write(VertexPair {
             v: *vert,
             mvp: Vec3::zeros(),
@@ -171,7 +203,10 @@ impl VertexBuffer<Vec4> {
     }
     /// Add a vertex, returning its index.
     pub fn add_vertex(&mut self, vert: &Vec4) -> usize {
-        assert!(self.len < self.capacity(), "VertexBuffer capacity exceeded");
+        assert!(
+            self.reserve_total(self.len + 1),
+            "VertexBuffer capacity exceeded"
+        );
         self.data[self.len].write(VertexPair {
             v: *vert,
             mvp: Vec4::zeros(),
@@ -277,6 +312,7 @@ mod tests {
     #[test]
     fn alloc_grows_then_reuses_released_ranges() {
         let mut buffer: VertexBuffer<Vec4> = VertexBuffer::with_capacity(8);
+        buffer.set_growable(false);
         assert_eq!(buffer.alloc(3), Some(0));
         assert_eq!(buffer.alloc(3), Some(3));
         assert_eq!(buffer.len(), 6);
@@ -325,6 +361,34 @@ mod tests {
         assert_eq!(buffer.free_count(), 0);
         // single appends still land at the end
         assert_eq!(buffer.add_vertex(&Vec4::zeros()), 2);
+    }
+
+    #[test]
+    fn a_growable_buffer_takes_what_does_not_fit() {
+        let mut buffer: VertexBuffer<Vec4> = VertexBuffer::with_capacity(2);
+        assert!(buffer.is_growable());
+        let first = buffer.alloc(2).unwrap();
+        buffer.set_vertex(&Vec4::new(1.0, 2.0, 3.0, 1.0), first);
+        assert!(!buffer.is_full());
+
+        assert_eq!(buffer.alloc(5), Some(2));
+        assert_eq!(buffer.add_vertex(&Vec4::new(4.0, 5.0, 6.0, 1.0)), 7);
+        assert_eq!(buffer.len(), 8);
+        assert!(buffer.capacity() >= 8);
+        // what was there before the growth is kept
+        assert_eq!(*buffer.get_vertex(first), Vec4::new(1.0, 2.0, 3.0, 1.0));
+        assert_eq!(*buffer.get_vertex(7), Vec4::new(4.0, 5.0, 6.0, 1.0));
+    }
+
+    #[test]
+    fn a_fixed_buffer_keeps_its_capacity() {
+        let mut buffer: VertexBuffer<Vec4> = VertexBuffer::with_capacity(2);
+        buffer.set_growable(false);
+        assert_eq!(buffer.alloc(3), None);
+        assert_eq!(buffer.alloc(2), Some(0));
+        assert!(buffer.is_full());
+        assert_eq!(buffer.alloc(1), None);
+        assert_eq!(buffer.capacity(), 2);
     }
 
     #[test]

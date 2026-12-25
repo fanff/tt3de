@@ -7,7 +7,10 @@ use crate::{
     texturebuffer::TextureBufferPy,
     vertexbuffer::{TransformPackPy, VertexBufferPy},
 };
-use pyo3::{exceptions::PyValueError, pyfunction, PyRefMut, PyResult};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyValueError},
+    pyfunction, PyRefMut, PyResult,
+};
 use tt3de_core::lightbuffer::{bind_frame_lights, LightBuffer};
 use tt3de_core::{
     drawbuffer::drawbuffer::{
@@ -23,7 +26,7 @@ pub fn build_primitives_py(
     trbuffer_py: &TransformPackPy,
     dbpy: &DrawingBufferPy,
     primitivbuffer: &mut PrimitiveBufferPy,
-) {
+) -> PyResult<()> {
     let prim_content = &mut primitivbuffer.content;
 
     build_primitives(
@@ -36,6 +39,14 @@ pub fn build_primitives_py(
         &dbpy.opaque_db,
         prim_content,
     );
+    let dropped = prim_content.dropped_count();
+    if dropped > 0 {
+        return Err(PyRuntimeError::new_err(format!(
+            "the primitive buffer is full ({} primitives): {dropped} primitives of this frame do not fit; create it with a larger size, or let it grow (growable=True)",
+            prim_content.max_size
+        )));
+    }
+    Ok(())
 }
 
 #[pyfunction]

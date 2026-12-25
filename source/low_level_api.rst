@@ -101,9 +101,16 @@ mode stored on each texture slot.
 the pixels of a texture between two frames. The number of pixels must stay the same.
 It does not work on atlas and noise textures.
 
-The number of slots is fixed when the buffer is created. Adding a texture to a full
-buffer raises ``ValueError`` (``texture buffer is full (32 slots)``) and leaves the
-buffer unchanged. The same holds for text, atlas and noise textures.
+``TextureBufferPy(32)`` has room for 32 textures and grows when it is full. With
+``TextureBufferPy(32, growable=False)`` the number of slots is fixed: adding a texture
+to a full buffer raises ``ValueError`` (``texture buffer is full (32 slots)``) and
+leaves the buffer unchanged. The same holds for text, atlas and noise textures.
+
+Every buffer class takes this ``growable`` argument, ``True`` by default:
+``VertexBufferPy``, ``GeometryBufferPy``, ``PrimitiveBufferPy``, ``TransformPackPy``,
+``TextureBufferPy`` and ``MaterialBufferPy``. ``RustRenderContext`` sets it on all of
+them from its ``auto_grow_buffers`` argument; see *Buffer sizes* in
+:doc:`high_level_api` for the error each fixed buffer raises.
 
 Text textures
 ~~~~~~~~~~~~~

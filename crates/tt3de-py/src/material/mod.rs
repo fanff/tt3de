@@ -115,6 +115,17 @@ fn uniform_array_len(shader: &ShaderMaterial, name: &str) -> usize {
 }
 
 impl MaterialBufferPy {
+    /// Error for an `add_*` call on a fixed buffer that is full.
+    fn check_room(&self) -> PyResult<()> {
+        if self.content.is_full() {
+            return Err(PyValueError::new_err(format!(
+                "the material buffer is full ({} materials): create it with a larger size, or let it grow (growable=True)",
+                self.content.max_size
+            )));
+        }
+        Ok(())
+    }
+
     fn shader(&self, material_idx: usize) -> PyResult<&ShaderMaterial> {
         if material_idx >= self.content.current_size {
             return Err(PyValueError::new_err("material_idx out of range"));
@@ -324,13 +335,27 @@ impl MaterialBufferPy {
         Ok(dict)
     }
 
+    /// A buffer with room for ``max_size`` materials. It grows when it is full, unless
+    /// ``growable`` is False: the ``add_*`` methods then raise ``ValueError``.
     #[new]
-    #[pyo3(signature = (max_size=64))]
-    fn new(max_size: usize) -> Self {
-        MaterialBufferPy {
-            content: MaterialBuffer::new(max_size),
-        }
+    #[pyo3(signature = (max_size=64, growable=true))]
+    fn new(max_size: usize, growable: bool) -> Self {
+        let mut content = MaterialBuffer::new(max_size);
+        content.set_growable(growable);
+        MaterialBufferPy { content }
     }
+
+    /// True when the buffer takes more room instead of getting full.
+    #[getter]
+    fn growable(&self) -> bool {
+        self.content.is_growable()
+    }
+
+    /// Number of materials that fit before the buffer grows or gets full.
+    fn capacity(&self) -> usize {
+        self.content.max_size
+    }
+
     fn add_material(&mut self, _py: Python, _mat: Bound<'_, MaterialPy>) -> usize {
         panic!("Not implemented");
     }
@@ -339,16 +364,20 @@ impl MaterialBufferPy {
         panic!("Not implemented");
     }
 
-    fn add_base_texture<'py>(&mut self, _py: Python<'py>, mat: &BaseTexturePy) -> usize {
-        self.content
-            .add_material(Material::BaseTexture(mat.to_native()))
+    fn add_base_texture<'py>(&mut self, _py: Python<'py>, mat: &BaseTexturePy) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self
+            .content
+            .add_material(Material::BaseTexture(mat.to_native())))
     }
 
-    fn add_static_color(&mut self, _py: Python, mat: &StaticColorPy) -> usize {
-        self.content.add_material(mat.to_native())
+    fn add_static_color(&mut self, _py: Python, mat: &StaticColorPy) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.content.add_material(mat.to_native()))
     }
 
     fn add_shader(&mut self, py: Python<'_>, mat: &Bound<'_, ShaderPy>) -> PyResult<usize> {
+        self.check_room()?;
         let native = mat.borrow().build_native(py)?;
         // A global uniform that this shader declares with another type would be lost.
         if let Some(err) = self.content.global_uniform_mismatch(&native) {
@@ -392,8 +421,14 @@ impl MaterialBufferPy {
         self.content.current_size
     }
 
-    fn add_textured(&mut self, _py: Python, albedo_texture_idx: usize, glyph_idx: u8) -> usize {
-        self.content.add_textured(albedo_texture_idx, glyph_idx)
+    fn add_textured(
+        &mut self,
+        _py: Python,
+        albedo_texture_idx: usize,
+        glyph_idx: u8,
+    ) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.content.add_textured(albedo_texture_idx, glyph_idx))
     }
 
     fn add_static(
@@ -402,18 +437,21 @@ impl MaterialBufferPy {
         front_rgba: &Bound<PyTuple>,
         back_rgba: &Bound<PyTuple>,
         glyph_idx: u8,
-    ) -> usize {
+    ) -> PyResult<usize> {
+        self.check_room()?;
         let fr = convert_tuple_rgba(front_rgba).unwrap();
         let bg = convert_tuple_rgba(back_rgba).unwrap();
-        self.content.add_static(fr, bg, glyph_idx)
+        Ok(self.content.add_static(fr, bg, glyph_idx))
     }
 
-    fn add_debug_depth(&mut self, _py: Python, glyph_idx: u8) -> usize {
-        self.content.add_debug_depth(glyph_idx)
+    fn add_debug_depth(&mut self, _py: Python, glyph_idx: u8) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.content.add_debug_depth(glyph_idx))
     }
 
-    fn add_debug_uv(&mut self, _py: Python, glyph_idx: u8) -> usize {
-        self.content.add_debug_uv(glyph_idx)
+    fn add_debug_uv(&mut self, _py: Python, glyph_idx: u8) -> PyResult<usize> {
+        self.check_room()?;
+        Ok(self.content.add_debug_uv(glyph_idx))
     }
 
     fn set_shader_time(&mut self, material_idx: usize, time_seconds: f32) -> PyResult<()> {

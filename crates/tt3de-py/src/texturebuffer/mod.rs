@@ -94,13 +94,28 @@ pub struct TextureBufferPy {
 
 #[pymethods]
 impl TextureBufferPy {
+    /// A buffer with room for ``max_size`` textures. It grows when it is full, unless
+    /// ``growable`` is False: the ``add_*`` methods then raise ``ValueError``.
     #[new]
-    fn new(max_size: usize) -> TextureBufferPy {
-        let tb = TextureBuffer::new(max_size);
+    #[pyo3(signature = (max_size, growable=true))]
+    fn new(max_size: usize, growable: bool) -> TextureBufferPy {
+        let mut tb = TextureBuffer::new(max_size);
+        tb.set_growable(growable);
         TextureBufferPy {
             data: tb,
             max_texture_size: 256,
         }
+    }
+
+    /// True when the buffer takes more room instead of getting full.
+    #[getter]
+    fn growable(&self) -> bool {
+        self.data.is_growable()
+    }
+
+    /// Number of textures that fit before the buffer grows or gets full.
+    fn capacity(&self) -> usize {
+        self.data.max_size
     }
     fn size(&self) -> usize {
         self.data.current_size

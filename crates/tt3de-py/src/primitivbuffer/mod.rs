@@ -17,12 +17,31 @@ pub struct PrimitiveBufferPy {
 
 #[pymethods]
 impl PrimitiveBufferPy {
+    /// A buffer with room for ``max_size`` primitives, the ones drawn in one frame. It
+    /// grows when it is full, unless ``growable`` is False: the primitives that do not
+    /// fit are then dropped and counted (``dropped_count``), and ``build_primitives_py``
+    /// raises ``RuntimeError``.
     #[new]
-    #[pyo3(signature = (max_size=64))]
-    fn new(max_size: usize) -> Self {
-        // Step 3: Box the Vec<GeomElement>
-        let content = PrimitiveBuffer::new(max_size);
+    #[pyo3(signature = (max_size=64, growable=true))]
+    fn new(max_size: usize, growable: bool) -> Self {
+        let mut content = PrimitiveBuffer::new(max_size);
+        content.set_growable(growable);
         PrimitiveBufferPy { content }
+    }
+
+    /// True when the buffer takes more room instead of dropping primitives.
+    #[getter]
+    fn growable(&self) -> bool {
+        self.content.is_growable()
+    }
+
+    fn capacity(&self) -> usize {
+        self.content.max_size
+    }
+
+    /// Number of primitives refused since the last ``clear`` because the buffer was full.
+    fn dropped_count(&self) -> usize {
+        self.content.dropped_count()
     }
     fn clear(&mut self) {
         self.content.clear();

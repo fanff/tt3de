@@ -50,6 +50,7 @@ class TT3DViewStandAlone(Container):
         transform_buffer_size=64,
         texture_buffer_size=32,
         material_buffer_size=256,
+        auto_grow_buffers: bool = True,
         # parameters for the camera
         use_left_hand_perspective=True,
         zoom_2d: float = 1.0,
@@ -85,6 +86,7 @@ class TT3DViewStandAlone(Container):
             transform_buffer_size=transform_buffer_size,
             texture_buffer_size=texture_buffer_size,
             material_buffer_size=material_buffer_size,
+            auto_grow_buffers=auto_grow_buffers,
         )
 
         self.initialize()

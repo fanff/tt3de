@@ -76,15 +76,14 @@ inkscape artifacts/planet.svg --export-type=png
 ## What to look for
 
 - **The capture stops with `WaitForScreenTimeout`**: the scene failed while
-  drawing its first frame, most often because it has more nodes than
-  `transform_buffer_size` (see *Buffer sizes* in
+  drawing its first frame. With `auto_grow_buffers=False` this is most often a
+  buffer that is too small (see *Buffer sizes* in
   [High Level API](high_level_api.rst)).
 - **Glyph points sit in black boxes**: see *Glyph points over a shaded
   background* in [High Level API](high_level_api.rst).
 - **Nothing drawn, or parts missing**: check the camera position and
-  `dist_min`, then the buffer sizes (see *Buffer sizes* in
-  [High Level API](high_level_api.rst)); two of the buffers drop content
-  without an error.
+  `dist_min`. The buffers are not the cause: they grow, or raise an error when
+  they are fixed and full.
 - **A mesh is invisible from one side**: triangles are one-sided (see
   *Culling, winding, and normals* in [High Level API](high_level_api.rst)).
 - **The lit side is the wrong one**: negate `tt_Normal` in the shader.

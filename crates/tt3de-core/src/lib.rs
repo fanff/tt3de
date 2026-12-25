@@ -1,6 +1,7 @@
 pub mod drawbuffer;
 pub mod free_ranges;
 pub mod geombuffer;
+pub mod growth;
 pub mod lightbuffer;
 pub mod material;
 pub mod primitiv_building;
