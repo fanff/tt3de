@@ -82,7 +82,7 @@ vectors.
 | Symptom | Cause |
 |---|---|
 | `v.x = 1.0` has no effect | Not supported, and not reported. Rebuild the vector |
-| The animation is frozen | Pass `time_f32_reg` to `ShaderPy`, and call `material_buffer.set_shader_time(...)` every frame |
+| The animation is frozen | `tt_Time` must be in the `globals_dict`. With your own loop (no `TT3DViewStandAlone`), call `rc.set_clock(time)` before each `render`. A material whose time was set with `set_shader_time` keeps that time |
 | A uniform is always zero | `reg_settings.set_variable(...)` must be called before `get_register_list()` |
 | A uniform does not change while the scene runs | `set_variable` only gives the starting value. Call `material_buffer.set_shader_uniform(material_id, name, value)` |
 | `KeyError: ... no uniform named ...` | The name is not read by the shader, or is missing from `globals_dict`. `shader_uniforms(material_id)` lists the names |

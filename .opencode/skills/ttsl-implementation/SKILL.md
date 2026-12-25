@@ -152,7 +152,7 @@ shader = materials.ShaderPy(
 )
 ```
 
-Material slot 0 static sentinel, `set_shader_time` in `before_render_step`—see [demos-standards](../../../.cursor/rules/demos-standards.mdc) and `demos/2d/ttsl_square.py`.
+Material slot 0 static sentinel; `tt_Time` is fed by the view to every shader that declares it—see [demos-standards](../../../.cursor/rules/demos-standards.mdc) and `demos/2d/ttsl_square.py`.
 
 5. **Mirror** non-obvious behavior in `tests/tt3de/ttsl/test_e2e.py` when fixing a regression.
 

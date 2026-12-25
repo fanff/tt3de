@@ -33,6 +33,8 @@ pub struct BaseTexture {
     pub to_glyph_method: ToGlyphMethod,
     pub blend_mode: BlendMode,
     pub glyph_policy: GlyphPolicy,
+    /// A texel that draws nothing hides nothing: see [`super::materials::Material::cutout`].
+    pub cutout: bool,
 }
 impl BaseTexture {
     pub fn new(
@@ -64,7 +66,13 @@ impl BaseTexture {
             to_glyph_method: to_glyph_method,
             blend_mode,
             glyph_policy,
+            cutout: false,
         }
+    }
+
+    pub fn with_cutout(mut self, cutout: bool) -> Self {
+        self.cutout = cutout;
+        self
     }
 
     /// Draw one character of a text texture: its glyph index is the alpha of the texel.

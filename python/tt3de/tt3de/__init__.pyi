@@ -1,5 +1,5 @@
 from ast import List
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 from pyglm import glm
 
 from tt3de.tt3de.materials import (
@@ -267,9 +267,101 @@ class MaterialBufferPy:
         """
         ...
 
+    def is_cutout(self, material_idx: int) -> bool:
+        """
+        ``True`` when the material is a cutout: the cells it leaves empty (alpha 0 for
+        the front and the back colors) are dropped by the rasterizer and hide nothing.
+        """
+        ...
+
+    def set_cutout(self, material_idx: int, cutout: bool) -> None:
+        """
+        Turns the cutout of a material on or off, from the next render.
+
+        Raises ``ValueError`` for a material that is not a shader or a base texture.
+        """
+        ...
+
+    def set_node_uniform(
+        self, material_idx: int, node_id: int, name: str, value: Any
+    ) -> None:
+        """
+        Gives a uniform of a shader material a value for one node only.
+
+        The cells drawn by the node ``node_id`` use it; the other nodes that share
+        the material keep the value of the material. ``value`` is as in
+        ``set_shader_uniform``. Nodes call this for you: see ``node.set_uniform``.
+
+        Raises ``KeyError`` for a name the shader does not declare, ``TypeError`` for a
+        value of the wrong type, ``ValueError`` when the material is not a shader.
+        """
+        ...
+
+    def get_node_uniform(self, material_idx: int, node_id: int, name: str) -> Any:
+        """The value ``set_node_uniform`` gave to this node, or ``None``."""
+        ...
+
+    def clear_node_uniforms(
+        self, material_idx: int, node_id: int, name: str | None = None
+    ) -> int:
+        """
+        Removes the value of ``name`` for this node, or all of them without ``name``.
+
+        Returns the number of values removed.
+        """
+        ...
+
+    def set_global_uniform(self, name: str, value: Any) -> int:
+        """
+        Gives ``value`` to the uniform ``name`` of every shader material that declares
+        it: the ones in the buffer and the ones added later.
+
+        Returns the number of shaders written now. Raises ``TypeError``, and writes
+        nothing, when a shader declares ``name`` with another type.
+        """
+        ...
+
+    def get_global_uniform(self, name: str) -> Any:
+        """The value given by ``set_global_uniform``; ``KeyError`` for an unknown name."""
+        ...
+
+    def global_uniforms(self) -> dict[str, Any]:
+        """The global uniforms: names and values."""
+        ...
+
+    def remove_global_uniform(self, name: str) -> bool:
+        """
+        Forgets a global uniform: the shaders added later do not get it.
+
+        Returns ``False`` for an unknown name.
+        """
+        ...
+
+    def set_clock(
+        self, time_seconds: float, delta_time_seconds: float, frame: int
+    ) -> None:
+        """
+        The clock of the frame for every shader material: ``tt_Time``, ``tt_DeltaTime``
+        and ``tt_Frame``, for the ones each shader declares.
+
+        A material that got one of them from ``set_shader_time``,
+        ``set_shader_delta_time`` or ``set_shader_frame`` keeps that one.
+        """
+        ...
+
+    def set_camera_clip(self, near: float, far: float) -> None:
+        """
+        The clip distances of the camera for every shader material: ``tt_Near`` and
+        ``tt_Far``. A material that got one from ``set_shader_near`` or
+        ``set_shader_far`` keeps it.
+        """
+        ...
+
     def set_shader_time(self, material_idx: int, time_seconds: float) -> None:
         """
         Updates a shader material `tt_Time` uniform in place.
+
+        After this call the material keeps its own time: ``set_clock`` leaves it alone.
 
         Args:
             material_idx (int): Index returned by `add_shader`.
@@ -528,6 +620,21 @@ class VertexBufferPy:
         """
         ...
 
+    def set_uvs(
+        self,
+        start: int,
+        uvs: list[
+            tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+        ],
+    ) -> None:
+        """
+        Replaces UV triplets that are already in the buffer, from index ``start``.
+
+        The new values are used from the next render. Raises ``ValueError`` when the
+        range is not inside the buffer.
+        """
+        ...
+
     def add_2d_vertex(self, x: float, y: float, z: float) -> int:
         """
         Adds a 2D vertex to the buffer.
@@ -727,6 +834,22 @@ class TransformPackPy:
             idx (int): The node index to set.
             value (glm.mat4): A 4x4 transform matrix (flat 16-length or 4x4 nested).
         """
+        ...
+
+    def set_node_billboard(self, idx: int, mode: str | None) -> None:
+        """
+        Makes the 3D geometry of a node turn to the camera at each render.
+
+        ``mode`` is ``"upright"`` (the node turns around its Y axis only),
+        ``"screen"`` (always parallel to the screen) or ``None`` (the node follows its
+        transform). The position and the scale of the transform are kept.
+
+        Raises ``ValueError`` for another mode, or a node that is not in the buffer.
+        """
+        ...
+
+    def get_node_billboard(self, idx: int) -> str | None:
+        """The billboard mode of a node: ``"upright"``, ``"screen"`` or ``None``."""
         ...
 
     def get_node_transform(self, idx: int) -> glm.mat4:
@@ -994,3 +1117,27 @@ def build_primitives_py(
     """
     ...
 
+
+def raster_all_py(
+    pb: PrimitiveBufferPy,
+    vbuffpy: VertexBufferPy,
+    db: DrawingBufferPy,
+    pass_filter: str | None = None,
+    material_buffer: MaterialBufferPy | None = None,
+    texture_buffer: TextureBufferPy | None = None,
+    light_buffer: object | None = None,
+) -> None:
+    """
+    Rasterizes the primitives of a pass in the drawing buffer.
+
+    ``pass_filter`` is ``"opaque"`` (the default) or ``"transparent"``.
+
+    With ``material_buffer`` and ``texture_buffer``, the cutout materials are taken
+    into account: a cell such a material leaves empty is dropped, and what is behind
+    stays visible. Give ``light_buffer`` (a ``LightBufferPy``) too when the cutout
+    shaders read lights. Without the two buffers, every material is drawn as a full
+    shape.
+
+    Raises ``ValueError`` when only one of the two buffers is given.
+    """
+    ...

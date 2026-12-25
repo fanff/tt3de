@@ -16,7 +16,7 @@ disable-model-invocation: true
 
 Orchestrate **new or edited demos** in `demos/`: run discovery, then implement **Python demo plumbing** following repo rules.
 
-You **own:** Textual app shell, `TT3DViewStandAlone` lifecycle, scene graph, camera, texture registration, material slot 0 sentinel, `all_passes_compilation` / `ShaderPy` / `set_shader_time` **wiring**, module docstrings, and demo checklists.
+You **own:** Textual app shell, `TT3DViewStandAlone` lifecycle, scene graph, camera, texture registration, material slot 0 sentinel, `all_passes_compilation` / `ShaderPy` / uniform **wiring**, module docstrings, and demo checklists.
 
 You **do not own:** contents of `SHADER_SRC` (the TTSL function bodies), TTSL language fixes, compiler opcodes, Cranelift lowering, or `source/ttsl.md` semantics. For any of that, **delegate** to [ttsl-implementation](../ttsl-implementation/SKILL.md) (invoke that skill or ask the user to run it)—do not draft or “quick fix” TTSL yourself.
 
@@ -32,7 +32,7 @@ Read `source/ttsl.md` / `source/ttsl_compiler.md` only when wiring uniforms or c
 |---------|----------------|
 | Decide *whether* the demo uses `ShaderPy` vs static materials | Write or rewrite `SHADER_SRC` lines (entry function, builtins, math, transparency) |
 | Pass `SHADER_SRC` into `all_passes_compilation` after the TTSL skill supplies it | Patch compile errors by editing TTSL “just enough to compile” |
-| Wire `globals_dict`, `register_seed`, `ssa_json`, `time_f32_reg`, `set_shader_time` | Add opcodes, edit `compiler.py`, `low_level_def.py`, or `ir_lower.rs` |
+| Wire `globals_dict`, `register_seed`, `ssa_json`, uniforms (`set_shader_uniform`, `rc.set_global_uniform`, `node.set_uniform`) | Add opcodes, edit `compiler.py`, `low_level_def.py`, or `ir_lower.rs` |
 | Copy an **existing** demo’s `SHADER_SRC` unchanged when mirroring that demo | Invent new TTSL beyond what **ttsl-implementation** produced |
 
 **Workflow when the demo needs custom shading:**
@@ -83,5 +83,5 @@ If you need validation, ask the user to run the demo and report results.
 - [ ] Discovery settled; shader intent documented if using `ShaderPy`
 - [ ] `SHADER_SRC` authored by **ttsl-implementation** (or copied unchanged from an existing demo being mirrored)
 - [ ] No TTSL edits made in this skill for compile fixes or effect tweaks
-- [ ] Slot-0 static material, `ShaderPy` with `ssa_json` / `register_seed`, `globals_dict` / `set_shader_time` wired per demos-standards
+- [ ] Slot-0 static material, `ShaderPy` with `ssa_json` / `register_seed`, `globals_dict` wired per demos-standards (`tt_Time` is fed by the view)
 - [ ] Module docstring with **Run:** line; user asked to run TUI if validation needed

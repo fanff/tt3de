@@ -36,8 +36,7 @@ pub fn polygon3d_as_primitive_triangles<const PIXCOUNT: usize, DEPTHACC: Number>
     drawbuffer: &DrawBuffer<PIXCOUNT, DEPTHACC>,
     primitivbuffer: &mut PrimitiveBuffer,
 ) {
-    let mv =
-        transform_pack.view_matrix_3d * transform_pack.get_node_transform(polygon.geom_ref.node_id);
+    let mv = transform_pack.model_view_3d(polygon.geom_ref.node_id);
     // Normal matrix = inverse-transpose of MV, using upper-left 3x3
     let normal_matrix_3x3 = mv
         .fixed_view::<3, 3>(0, 0) // or equivalent to get 3x3 part
@@ -52,6 +51,10 @@ pub fn polygon3d_as_primitive_triangles<const PIXCOUNT: usize, DEPTHACC: Number>
     let t_start = polygon.triangle_start;
 
     vertex_buffer.apply_mv(&mv, p_start, p_end);
+
+    // One buffer for all the triangles of the polygon, emptied before each: the clipper
+    // only appends to it, and a new one is 1.3 kB to fill for every triangle.
+    let mut output_buffer: SmallTriangleBuffer<12> = SmallTriangleBuffer::new();
 
     for triangle_id in 0..polygon.triangle_count {
         let (pa_idx, pb_idx, pc_idx, normal) = triangle_buffer.get_triangle(t_start + triangle_id);
@@ -84,7 +87,7 @@ pub fn polygon3d_as_primitive_triangles<const PIXCOUNT: usize, DEPTHACC: Number>
         let vc_clip = perspective_matrix * vc;
 
         // clip the triangle
-        let mut output_buffer: SmallTriangleBuffer<12> = SmallTriangleBuffer::new();
+        output_buffer.clear();
         tomato_clip_triangle_to_clip_space(
             &va_clip,
             &vb_clip,

@@ -61,13 +61,20 @@ fn uniform_value_from_py(value: &Bound<'_, PyAny>) -> PyResult<UniformValue> {
     })
 }
 
-fn set_named_uniform(shader: &mut ShaderMaterial, name: &str, value: UniformValue) -> PyResult<()> {
-    shader.set_uniform(name, value).map_err(|err| match err {
+/// The Python exception for a uniform that `shader` refused.
+fn uniform_error_to_py(shader: &ShaderMaterial, err: UniformError) -> PyErr {
+    match err {
         UniformError::Unknown(_) => {
             let mut names: Vec<&str> = shader.uniforms.keys().map(String::as_str).collect();
             names.sort_unstable();
             PyKeyError::new_err(format!("{err}; it has: {}", names.join(", ")))
         }
+        mismatch => type_mismatch_to_py(mismatch),
+    }
+}
+
+fn type_mismatch_to_py(err: UniformError) -> PyErr {
+    match err {
         UniformError::TypeMismatch {
             name,
             expected,
@@ -77,6 +84,25 @@ fn set_named_uniform(shader: &mut ShaderMaterial, name: &str, value: UniformValu
             uniform_type_name(expected),
             uniform_type_name(got)
         )),
+        other => PyKeyError::new_err(other.to_string()),
+    }
+}
+
+fn set_named_uniform(shader: &mut ShaderMaterial, name: &str, value: UniformValue) -> PyResult<()> {
+    shader
+        .set_uniform(name, value)
+        .map_err(|err| uniform_error_to_py(shader, err))
+}
+
+/// A bool, an int, a float, or a tuple of floats.
+fn uniform_value_to_py(py: Python<'_>, value: UniformValue) -> PyResult<Py<PyAny>> {
+    Ok(match value {
+        UniformValue::Bool(v) => v.into_pyobject(py)?.to_owned().into_any().unbind(),
+        UniformValue::I32(v) => v.into_pyobject(py)?.into_any().unbind(),
+        UniformValue::F32(v) => v.into_pyobject(py)?.into_any().unbind(),
+        UniformValue::V2(v) => (v.x, v.y).into_pyobject(py)?.into_any().unbind(),
+        UniformValue::V3(v) => (v.x, v.y, v.z).into_pyobject(py)?.into_any().unbind(),
+        UniformValue::V4(v) => (v.x, v.y, v.z, v.w).into_pyobject(py)?.into_any().unbind(),
     })
 }
 
@@ -164,17 +190,123 @@ impl MaterialBufferPy {
         material_idx: usize,
         name: &str,
     ) -> PyResult<Py<PyAny>> {
-        let value = self.shader(material_idx)?.get_uniform(name).ok_or_else(|| {
-            PyKeyError::new_err(format!("the shader has no uniform named '{name}'"))
-        })?;
-        Ok(match value {
-            UniformValue::Bool(v) => v.into_pyobject(py)?.to_owned().into_any().unbind(),
-            UniformValue::I32(v) => v.into_pyobject(py)?.into_any().unbind(),
-            UniformValue::F32(v) => v.into_pyobject(py)?.into_any().unbind(),
-            UniformValue::V2(v) => (v.x, v.y).into_pyobject(py)?.into_any().unbind(),
-            UniformValue::V3(v) => (v.x, v.y, v.z).into_pyobject(py)?.into_any().unbind(),
-            UniformValue::V4(v) => (v.x, v.y, v.z, v.w).into_pyobject(py)?.into_any().unbind(),
-        })
+        let value = self
+            .shader(material_idx)?
+            .get_uniform(name)
+            .ok_or_else(|| {
+                PyKeyError::new_err(format!("the shader has no uniform named '{name}'"))
+            })?;
+        uniform_value_to_py(py, value)
+    }
+
+    /// Give a uniform of a shader material a value for one node only: the cells drawn
+    /// by the node ``node_id`` use it, and the other nodes that share the material keep
+    /// the value of the material (``set_shader_uniform``).
+    ///
+    /// ``value`` is as in ``set_shader_uniform``, for one uniform or one element of a
+    /// uniform array (``"u_points[2]"``). Nothing is recompiled. Nodes call this for
+    /// you: see ``node.set_uniform``.
+    ///
+    /// Raises ``KeyError`` for a name the shader does not declare, ``TypeError`` for a
+    /// value of the wrong type, ``ValueError`` when the material is not a shader.
+    fn set_node_uniform(
+        &mut self,
+        material_idx: usize,
+        node_id: usize,
+        name: &str,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let value = uniform_value_from_py(value)?;
+        let shader = self.shader_mut(material_idx)?;
+        shader
+            .set_node_uniform(node_id, name, value)
+            .map_err(|err| uniform_error_to_py(shader, err))
+    }
+
+    /// The value ``set_node_uniform`` gave to ``name`` for this node, or ``None`` when
+    /// the node uses the value of the material.
+    fn get_node_uniform(
+        &self,
+        py: Python<'_>,
+        material_idx: usize,
+        node_id: usize,
+        name: &str,
+    ) -> PyResult<Option<Py<PyAny>>> {
+        self.shader(material_idx)?
+            .get_node_uniform(node_id, name)
+            .map(|value| uniform_value_to_py(py, value))
+            .transpose()
+    }
+
+    /// Remove the value of ``name`` for this node, or every value of the node without
+    /// ``name``: the node uses the values of the material again. Returns the number of
+    /// values removed.
+    #[pyo3(signature = (material_idx, node_id, name=None))]
+    fn clear_node_uniforms(
+        &mut self,
+        material_idx: usize,
+        node_id: usize,
+        name: Option<&str>,
+    ) -> PyResult<usize> {
+        Ok(self
+            .shader_mut(material_idx)?
+            .clear_node_uniforms(node_id, name))
+    }
+
+    /// Give ``value`` to the uniform ``name`` of every shader material that declares it:
+    /// the ones in the buffer, and the ones added later. Returns the number of shaders
+    /// written now.
+    ///
+    /// For each shader this is the value of the material: a later ``set_shader_uniform``
+    /// replaces it for one material, and a value of a node comes first.
+    ///
+    /// Raises ``TypeError``, and writes nothing, when a shader declares ``name`` with
+    /// another type.
+    fn set_global_uniform(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let value = uniform_value_from_py(value)?;
+        self.content
+            .set_global_uniform(name, value)
+            .map_err(type_mismatch_to_py)
+    }
+
+    /// The value given by ``set_global_uniform``; raises ``KeyError`` for an unknown name.
+    fn get_global_uniform(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
+        let value = self
+            .content
+            .get_global_uniform(name)
+            .ok_or_else(|| PyKeyError::new_err(format!("no global uniform named '{name}'")))?;
+        uniform_value_to_py(py, value)
+    }
+
+    /// The global uniforms: a dict of names and values.
+    fn global_uniforms<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let dict = PyDict::new(py);
+        for (name, value) in self.content.global_uniforms() {
+            dict.set_item(name, uniform_value_to_py(py, *value)?)?;
+        }
+        Ok(dict)
+    }
+
+    /// Forget a global uniform: the shaders added later do not get it, the ones in the
+    /// buffer keep their value. Returns ``False`` for an unknown name.
+    fn remove_global_uniform(&mut self, name: &str) -> bool {
+        self.content.remove_global_uniform(name)
+    }
+
+    /// The clock of the frame, for every shader material: ``tt_Time`` and
+    /// ``tt_DeltaTime`` in seconds, and ``tt_Frame``. Each shader gets the ones it
+    /// declares. A material that got one of them from ``set_shader_time``,
+    /// ``set_shader_delta_time`` or ``set_shader_frame`` keeps that one.
+    fn set_clock(&mut self, time_seconds: f32, delta_time_seconds: f32, frame: u32) {
+        self.content
+            .set_clock(time_seconds, delta_time_seconds, frame);
+    }
+
+    /// The clip distances of the camera, for every shader material: ``tt_Near`` and
+    /// ``tt_Far``. A material that got one from ``set_shader_near`` or
+    /// ``set_shader_far`` keeps it.
+    fn set_camera_clip(&mut self, near: f32, far: f32) {
+        self.content.set_camera_clip(near, far);
     }
 
     /// Names and types (``"bool"``, ``"int"``, ``"float"``, ``"vec2"``, ``"vec3"``,
@@ -218,7 +350,39 @@ impl MaterialBufferPy {
 
     fn add_shader(&mut self, py: Python<'_>, mat: &Bound<'_, ShaderPy>) -> PyResult<usize> {
         let native = mat.borrow().build_native(py)?;
+        // A global uniform that this shader declares with another type would be lost.
+        if let Some(err) = self.content.global_uniform_mismatch(&native) {
+            return Err(PyTypeError::new_err(format!(
+                "{} (a global uniform, see set_global_uniform)",
+                type_mismatch_to_py(err).value(py)
+            )));
+        }
         Ok(self.content.add_material(Material::Shader(native)))
+    }
+
+    /// ``True`` when the material is a cutout: its empty cells (alpha 0 for the front and
+    /// the back colors) are dropped by the rasterizer and hide nothing.
+    fn is_cutout(&self, material_idx: usize) -> PyResult<bool> {
+        if material_idx >= self.content.current_size {
+            return Err(PyValueError::new_err("material_idx out of range"));
+        }
+        Ok(self.content.mats[material_idx].cutout())
+    }
+
+    /// Turn the cutout of a material on or off, from the next render.
+    ///
+    /// Raises ``ValueError`` for a material that is not a shader or a base texture.
+    fn set_cutout(&mut self, material_idx: usize, cutout: bool) -> PyResult<()> {
+        if material_idx >= self.content.current_size {
+            return Err(PyValueError::new_err("material_idx out of range"));
+        }
+        if self.content.mats[material_idx].set_cutout(cutout) {
+            Ok(())
+        } else {
+            Err(PyValueError::new_err(
+                "only a Shader or a BaseTexture material can be a cutout",
+            ))
+        }
     }
 
     fn clear(&mut self) {

@@ -1,5 +1,3 @@
-use std::borrow::BorrowMut;
-
 use nalgebra_glm::clamp_vec;
 use nalgebra_glm::floor;
 use nalgebra_glm::max;
@@ -562,6 +560,17 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         self.previous_canvas.as_deref()
     }
 
+    /// Takes the previous frame out of the buffer, so that it can be read while the buffer
+    /// is written. Give it back with [`Self::restore_previous_canvas`].
+    pub fn take_previous_canvas(&mut self) -> Option<Box<[CanvasCell]>> {
+        self.previous_canvas.take()
+    }
+
+    /// Puts back what [`Self::take_previous_canvas`] returned.
+    pub fn restore_previous_canvas(&mut self, previous: Option<Box<[CanvasCell]>>) {
+        self.previous_canvas = previous;
+    }
+
     /// Record that a material pass writes the canvas, and if the next frame needs it.
     fn begin_material_pass(&mut self, materials: &MaterialBuffer) {
         self.shaded = true;
@@ -751,81 +760,94 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         line_coord: f32,
         point_coord: Vec2,
     ) {
-        let frag_pos_ndc = self.cell_center_to_ndc(col, row);
-        let frag_coord = vec2(col as f32, row as f32);
+        self.set_depth_content_if(
+            row,
+            col,
+            depth,
+            normal,
+            view_pos,
+            uv,
+            uv_1,
+            node_id,
+            geom_id,
+            material_id,
+            primitive_id,
+            front_facing,
+            line_coord,
+            point_coord,
+            |_, _, _| true,
+        );
+    }
+
+    /// [`Self::set_depth_content`] for a fragment that may be empty, like the texel of a
+    /// sprite outside of its drawing.
+    ///
+    /// `keep` is called only when the fragment passes the depth test, with what a material
+    /// gets to shade it: its pixel information, the depth cell as it would be with the
+    /// fragment in it, and the layer the fragment would take. When it returns `false`
+    /// nothing is written, so what is behind the fragment stays visible.
+    ///
+    /// Returns `true` when the fragment is written.
+    pub fn set_depth_content_if(
+        &mut self,
+        row: usize,
+        col: usize,
+        depth: DEPTHACC,
+        normal: Vec3,
+        view_pos: Vec3,
+        uv: Vec2,
+        uv_1: Vec2,
+        node_id: usize,
+        geom_id: usize,
+        material_id: usize,
+        primitive_id: usize,
+        front_facing: bool,
+        line_coord: f32,
+        point_coord: Vec2,
+        keep: impl FnOnce(&PixInfo<f32>, &DepthBufferCell<DEPTHACC, L>, usize) -> bool,
+    ) -> bool {
         let the_point = row * self.col_count + col;
-        let mut the_layer = 0; // starting at layer 0
+        let the_cell = &self.depthbuffer[the_point];
+        // The fragment takes the first layer it is closer than. Further than every layer,
+        // it is hidden.
+        let Some(the_layer) = (0..L).find(|&layer| depth < the_cell.depth[layer]) else {
+            return false;
+        };
 
-        let the_cell = &mut self.depthbuffer[the_point];
-        while the_layer < L {
-            let _pix_info_at_layer = self.pixbuffer[the_cell.pixinfo[the_layer]];
-
-            let depth_at_layer = the_cell.depth[the_layer];
-
-            if depth < depth_at_layer {
-                // we are closer to this level of depth. So we can locate the new
-                // value here.
-                // the existing value need to be pushed "down the layers";
-                // Like, if we currently set layer 1;
-                // then the new value of the layer 2 is the previous layer1 ; the new of 3 is 2 etc.. :
-                // like a shifting operation of +1 index.
-                // the last element will be "droped" ; so we keep the pixel idx of the last layer before doing anything
-                if the_layer <= L {
-                    let last_pix_index = the_cell.pixinfo[L - 1];
-                    for moving_layer_idx in (the_layer + 1..L).rev() {
-                        the_cell.pixinfo[moving_layer_idx] = the_cell.pixinfo[moving_layer_idx - 1];
-                        the_cell.depth[moving_layer_idx] = the_cell.depth[moving_layer_idx - 1];
-                    }
-
-                    // now I grab the pix idx for me :)
-                    the_cell.pixinfo[the_layer] = last_pix_index;
-
-                    // and now I can set the content at the right location
-                    let pix_info_dest = &mut (self.pixbuffer[last_pix_index]);
-                    the_cell.depth[the_layer] = depth; // Set the depth
-                    pix_info_dest.normal = normal;
-                    pix_info_dest.view_pos = view_pos;
-                    pix_info_dest.front_facing = front_facing;
-                    pix_info_dest.line_coord = line_coord;
-                    pix_info_dest.point_coord = point_coord;
-                    pix_info_dest.primitive_id = primitive_id;
-                    pix_info_dest.geometry_id = geom_id;
-                    pix_info_dest.node_id = node_id;
-                    pix_info_dest.material_id = material_id;
-
-                    // Store the vectors
-                    pix_info_dest.uv = uv;
-                    pix_info_dest.uv_1 = uv_1;
-                    pix_info_dest.frag_pos = frag_pos_ndc;
-                    pix_info_dest.frag_coord = frag_coord;
-
-                    return;
-                } else {
-                    // we are at the last layer. There is no way to push down anything; we just will replace.
-                    the_cell.depth[the_layer] = depth; // Set the depth
-                    let pix_info_dest = (self.pixbuffer[the_cell.pixinfo[the_layer]]).borrow_mut();
-                    pix_info_dest.normal = normal;
-                    pix_info_dest.view_pos = view_pos;
-                    pix_info_dest.front_facing = front_facing;
-                    pix_info_dest.line_coord = line_coord;
-                    pix_info_dest.point_coord = point_coord;
-                    pix_info_dest.primitive_id = primitive_id;
-                    pix_info_dest.geometry_id = geom_id;
-                    pix_info_dest.node_id = node_id;
-                    pix_info_dest.material_id = material_id;
-
-                    // Store the vectors
-                    pix_info_dest.uv = uv;
-                    pix_info_dest.uv_1 = uv_1;
-                    pix_info_dest.frag_pos = frag_pos_ndc;
-                    pix_info_dest.frag_coord = frag_coord;
-
-                    return;
-                }
-            } else {
-                the_layer += 1;
-            }
+        let pixinfo = PixInfo {
+            uv,
+            uv_1,
+            frag_pos: self.cell_center_to_ndc(col, row),
+            frag_coord: vec2(col as f32, row as f32),
+            normal,
+            view_pos,
+            front_facing,
+            line_coord,
+            point_coord,
+            material_id,
+            primitive_id,
+            node_id,
+            geometry_id: geom_id,
+        };
+        let mut cell_with_fragment = *the_cell;
+        cell_with_fragment.depth[the_layer] = depth;
+        if !keep(&pixinfo, &cell_with_fragment, the_layer) {
+            return false;
         }
+
+        // The layers behind move one step back, like a shift of +1 index. The last one is
+        // dropped: its pixel information slot is the one the new fragment takes. The depth
+        // cell stores indices in `pixbuffer`, so only indices move.
+        let the_cell = &mut self.depthbuffer[the_point];
+        let free_pix_index = the_cell.pixinfo[L - 1];
+        for moving_layer_idx in (the_layer + 1..L).rev() {
+            the_cell.pixinfo[moving_layer_idx] = the_cell.pixinfo[moving_layer_idx - 1];
+            the_cell.depth[moving_layer_idx] = the_cell.depth[moving_layer_idx - 1];
+        }
+        the_cell.pixinfo[the_layer] = free_pix_index;
+        the_cell.depth[the_layer] = depth;
+        self.pixbuffer[free_pix_index] = pixinfo;
+        true
     }
 }
 
@@ -1003,6 +1025,79 @@ pub fn apply_material_transparent_on<const TEXTURESIZE: usize, const DEPTHLAYER:
                 mat.glyph_policy(),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod test_set_depth_content_if {
+    use super::*;
+
+    fn write(
+        buffer: &mut DrawBuffer<2, f32>,
+        depth: f32,
+        material_id: usize,
+        keep: impl FnOnce(&PixInfo<f32>, &DepthBufferCell<f32, 2>, usize) -> bool,
+    ) -> bool {
+        buffer.set_depth_content_if(
+            1,
+            2,
+            depth,
+            Vec3::zeros(),
+            Vec3::zeros(),
+            vec2(0.25, 0.75),
+            Vec2::zeros(),
+            0,
+            0,
+            material_id,
+            0,
+            true,
+            0.0,
+            Vec2::zeros(),
+            keep,
+        )
+    }
+
+    #[test]
+    fn a_refused_fragment_leaves_the_cell_as_it_was() {
+        let mut buffer = DrawBuffer::<2, f32>::new(4, 4, 10.0, false, false);
+        assert!(write(&mut buffer, 0.5, 7, |_, _, _| true));
+        let before = buffer.get_depth_buffer_cell(1, 2);
+
+        assert!(!write(&mut buffer, 0.2, 9, |_, _, _| false));
+        let after = buffer.get_depth_buffer_cell(1, 2);
+        assert_eq!(after.depth, before.depth);
+        assert_eq!(after.pixinfo, before.pixinfo);
+        let pixinfo = buffer.get_pix_buffer_content_at_row_col(1, 2, 0);
+        assert_eq!(pixinfo.material_id, 7);
+    }
+
+    #[test]
+    fn the_test_sees_the_fragment_in_the_layer_it_would_take() {
+        let mut buffer = DrawBuffer::<2, f32>::new(4, 4, 10.0, false, false);
+        assert!(write(&mut buffer, 0.5, 7, |_, _, _| true));
+
+        // behind the first fragment: second layer
+        let kept = write(&mut buffer, 0.8, 9, |pixinfo, cell, layer| {
+            assert_eq!(layer, 1);
+            assert_eq!(cell.depth, [0.5, 0.8]);
+            assert_eq!(pixinfo.material_id, 9);
+            assert_eq!(pixinfo.uv, vec2(0.25, 0.75));
+            assert_eq!(pixinfo.frag_coord, vec2(2.0, 1.0));
+            true
+        });
+        assert!(kept);
+        assert_eq!(buffer.get_depth_buffer_cell(1, 2).depth, [0.5, 0.8]);
+        let pixinfo = buffer.get_pix_buffer_content_at_row_col(1, 2, 1);
+        assert_eq!(pixinfo.material_id, 9);
+    }
+
+    #[test]
+    fn a_hidden_fragment_is_not_tested() {
+        let mut buffer = DrawBuffer::<2, f32>::new(4, 4, 10.0, false, false);
+        let kept = write(&mut buffer, 10.0, 7, |_, _, _| {
+            panic!("further than every layer")
+        });
+        assert!(!kept);
     }
 }
 

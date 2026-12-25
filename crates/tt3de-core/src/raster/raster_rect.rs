@@ -1,13 +1,8 @@
 use nalgebra_glm::{vec2, Vec3};
 
-use crate::drawbuffer::drawbuffer::DrawBuffer;
+use super::{rect::PRect, FragmentSink};
 
-use super::rect::PRect;
-
-pub fn raster_prect<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
-    rect: &PRect,
-) {
+pub fn raster_prect<S: FragmentSink>(drawing_buffer: &mut S, rect: &PRect) {
     let prim_ref = rect.primitive_reference;
     let top_left = rect.top_left;
     let bottom_right = rect.bottom_right;
@@ -31,11 +26,11 @@ pub fn raster_prect<const DEPTHCOUNT: usize>(
     let row_start = (top_left.pos.y - 0.5f32).ceil().max(0.0) as usize;
     let row_end = (bottom_right.pos.y - 0.5f32)
         .ceil()
-        .min(drawing_buffer.row_count as f32) as usize;
+        .min(drawing_buffer.row_count() as f32) as usize;
     let col_start = (top_left.pos.x - 0.5f32).ceil().max(0.0) as usize;
     let col_end = (bottom_right.pos.x - 0.5f32)
         .ceil()
-        .min((drawing_buffer.col_count) as f32) as usize;
+        .min(drawing_buffer.col_count() as f32) as usize;
     #[cfg(test)]
     {
         println!(
