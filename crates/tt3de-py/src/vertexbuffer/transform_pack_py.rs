@@ -1,7 +1,11 @@
-use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyTuple};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyValueError},
+    prelude::*,
+    types::PyTuple,
+};
 
 use crate::utils::{convert_pymat4, mat4_to_pyglm, mat4_to_slicelist};
-use tt3de_core::vertexbuffer::transform_pack::TransformPack;
+use tt3de_core::vertexbuffer::transform_pack::{Billboard, TransformPack};
 
 #[pyclass]
 pub struct TransformPackPy {
@@ -67,6 +71,43 @@ impl TransformPackPy {
     fn set_node_transform(&mut self, py: Python, idx: usize, value: Py<PyAny>) {
         let m4 = convert_pymat4(py, &value);
         self.data.set_node_transform(idx, m4);
+    }
+
+    /// Make the 3D geometry of a node turn to the camera at each render, whatever the
+    /// rotation of its transform; its position and its scale are kept.
+    ///
+    /// ``mode`` is ``"upright"`` (the node turns around its Y axis only: it stays
+    /// vertical when the camera looks up or down), ``"screen"`` (always parallel to the
+    /// screen) or ``None`` (the node follows its transform again).
+    ///
+    /// Raises ``ValueError`` for another mode, or a node that is not in the buffer.
+    #[pyo3(signature = (idx, mode))]
+    fn set_node_billboard(&mut self, idx: usize, mode: Option<&str>) -> PyResult<()> {
+        let billboard = match mode {
+            None => Billboard::Off,
+            Some("upright") => Billboard::Upright,
+            Some("screen") => Billboard::Screen,
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown billboard mode '{other}': use \"upright\", \"screen\" or None"
+                )))
+            }
+        };
+        if idx >= self.data.current_count || !self.data.set_node_billboard(idx, billboard) {
+            return Err(PyValueError::new_err(format!(
+                "node {idx} is not in the transform buffer"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The billboard mode of a node: ``"upright"``, ``"screen"`` or ``None``.
+    fn get_node_billboard(&self, idx: usize) -> Option<&'static str> {
+        match self.data.get_node_billboard(idx) {
+            Billboard::Off => None,
+            Billboard::Upright => Some("upright"),
+            Billboard::Screen => Some("screen"),
+        }
     }
 
     fn get_node_transform(&self, py: Python, idx: usize) -> Py<PyTuple> {

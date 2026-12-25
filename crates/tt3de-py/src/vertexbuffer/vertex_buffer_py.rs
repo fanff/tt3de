@@ -96,6 +96,30 @@ impl VertexBufferPy {
         Ok(start)
     }
 
+    /// Replace UV triplets that are already in the buffer, from index ``start``: for
+    /// example the ones of a quad, to show another frame of a sprite sheet. The new
+    /// values are used from the next render.
+    ///
+    /// Raises ``ValueError`` when the range is not inside the buffer.
+    fn set_uvs(&mut self, start: usize, uvs: Vec<UvTriplet>) -> PyResult<()> {
+        if start + uvs.len() > self.uv_array.uv_size {
+            return Err(PyValueError::new_err(format!(
+                "UV triplets {start} to {} are not in the buffer: it holds {}",
+                start + uvs.len(),
+                self.uv_array.uv_size
+            )));
+        }
+        for (offset, (a, b, c)) in uvs.iter().enumerate() {
+            self.uv_array.set_uv_triplet(
+                start + offset,
+                &Vec2::new(a.0, a.1),
+                &Vec2::new(b.0, b.1),
+                &Vec2::new(c.0, c.1),
+            );
+        }
+        Ok(())
+    }
+
     /// Release ``count`` UV triplets from ``start``. Returns False, and does nothing,
     /// for a range that is out of the buffer or already released.
     fn free_uvs(&mut self, start: usize, count: usize) -> bool {

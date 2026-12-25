@@ -1,18 +1,16 @@
 use nalgebra_glm::{vec2, Vec3};
 
-use crate::drawbuffer::drawbuffer::DrawBuffer;
-
 use super::{
     primitivbuffer::{PointInfo, PrimitivReferences},
-    set_pixel_double_weights,
+    set_pixel_double_weights, FragmentSink,
 };
 
-pub fn raster_point_info<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn raster_point_info<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     point: &PointInfo<f32>,
 ) {
-    if point.row >= drawing_buffer.row_count || point.col >= drawing_buffer.col_count {
+    if point.row >= drawing_buffer.row_count() || point.col >= drawing_buffer.col_count() {
         return;
     }
     set_pixel_double_weights(

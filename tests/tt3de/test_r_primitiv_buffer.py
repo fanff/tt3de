@@ -102,8 +102,16 @@ class Test_PrimitivesBuffer(unittest.TestCase):
         primitive_buffer.clear()
         self.assertEqual(primitive_buffer.primitive_count(), 0)
 
-    def test_add_point_overflow(self):
+    def test_add_point_grows_past_the_first_size(self):
         primitive_buffer = PrimitiveBufferPy(10)
+        for i in range(100):
+            primitive_buffer.add_point(1, 2, 3, row=1, col=2, depth=3.0, uv=1)
+        self.assertEqual(primitive_buffer.primitive_count(), 100)
+        self.assertGreaterEqual(primitive_buffer.capacity(), 100)
+        self.assertEqual(primitive_buffer.dropped_count(), 0)
+
+    def test_add_point_overflow(self):
+        primitive_buffer = PrimitiveBufferPy(10, growable=False)
         self.assertEqual(primitive_buffer.primitive_count(), 0)
 
         for i in range(100):
@@ -115,6 +123,7 @@ class Test_PrimitivesBuffer(unittest.TestCase):
                 node_id, geom_id, material_id, row=1, col=2, depth=3.0, uv=1
             )
         self.assertEqual(primitive_buffer.primitive_count(), 10)
+        self.assertEqual(primitive_buffer.dropped_count(), 90)
 
     def test_add_point(self):
         primitive_buffer = PrimitiveBufferPy(10)

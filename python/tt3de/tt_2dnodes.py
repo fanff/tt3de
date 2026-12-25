@@ -358,11 +358,78 @@ class WithMaterialID(DirtyProcessor):
         self.transparent: bool = False
         # will be set when inserted in the render context
         self.geom_id = None
+        # values of uniforms for this node only, see ``set_uniform``
+        self._uniforms: dict = {}
+
+    def insert_in(self, rc: "RustRenderContext"):
+        super().insert_in(rc)
+        self._send_uniforms(rc, self.material_id)
 
     def remove_from(self, rc: "RustRenderContext"):
+        if self._uniforms and self.node_id is not None:
+            # the next node that takes this id must not get these values
+            _forget_node_uniforms(rc, self.material_id, self.node_id)
         super().remove_from(rc)
         # so that the material is sent again if the node is inserted again
         self.dirty_material = True
+
+    def set_uniform(self, name: str, value) -> None:
+        """
+        Give a uniform of the shader a value for this node only.
+
+        The other nodes drawn with the same material keep the value of the material
+        (``material_buffer.set_shader_uniform``), so one material is enough for many
+        objects that differ by a color, a frame number or a flash::
+
+            enemy.set_uniform("u_flash", 1.0)      # this enemy only
+            enemy.clear_uniform("u_flash")         # back to the value of the material
+
+        ``value`` is a bool, an int, a float or a ``glm.vec2`` / ``vec3`` / ``vec4``, of
+        the type the shader declares. It can be set before the node is in a render
+        context, and it follows the node when its material changes. Children do not
+        get it.
+
+        On a node that is in a render context, raises ``KeyError`` for a name the
+        shader does not declare, ``TypeError`` for a value of the wrong type and
+        ``ValueError`` when the material is not a shader; the node then keeps the
+        value it had. Before that, the same errors are raised when the node is
+        inserted.
+        """
+        if self.rc is not None and self.node_id is not None:
+            self.rc.material_buffer.set_node_uniform(
+                self.material_id, self.node_id, name, value
+            )
+        self._uniforms[name] = value
+
+    def get_uniform(self, name: str):
+        """The value ``set_uniform`` gave to ``name``, or ``None``: the one of the material."""
+        return self._uniforms.get(name)
+
+    def clear_uniform(self, name: str | None = None) -> None:
+        """
+        Remove the value of ``name`` for this node, or all of them without ``name``.
+
+        The node is drawn with the values of its material again.
+        """
+        if name is None:
+            self._uniforms.clear()
+        else:
+            self._uniforms.pop(name, None)
+        if self.rc is not None and self.node_id is not None:
+            _forget_node_uniforms(self.rc, self.material_id, self.node_id, name)
+
+    def _send_uniforms(self, rc: "RustRenderContext", material_id: int) -> None:
+        """Give the uniforms of this node to ``material_id``: all of them, or none."""
+        if not self._uniforms or self.node_id is None:
+            return
+        try:
+            for name, value in self._uniforms.items():
+                rc.material_buffer.set_node_uniform(
+                    material_id, self.node_id, name, value
+                )
+        except Exception:
+            _forget_node_uniforms(rc, material_id, self.node_id)
+            raise
 
     def sync_in_context(self, rc: "RustRenderContext"):
         assert isinstance(self.geom_id, int)
@@ -375,9 +442,29 @@ class WithMaterialID(DirtyProcessor):
         super().sync_in_context(rc)
 
     def set_material_id(self, material_id: int):
+        """
+        Draw this node with another material, from the next render.
+
+        The uniforms of the node (``set_uniform``) go with it: the new material must
+        declare them, or the error of ``set_uniform`` is raised and nothing changes.
+        """
         if self.material_id != material_id:
+            if self.rc is not None and self.node_id is not None:
+                self._send_uniforms(self.rc, material_id)
+                if self._uniforms:
+                    _forget_node_uniforms(self.rc, self.material_id, self.node_id)
             self.material_id = material_id
             self.dirty_material = True
+
+
+def _forget_node_uniforms(
+    rc: "RustRenderContext", material_id: int, node_id: int, name: str | None = None
+) -> None:
+    """Remove the values of a node from a material; nothing to do if it is not a shader."""
+    try:
+        rc.material_buffer.clear_node_uniforms(material_id, node_id, name)
+    except ValueError:
+        pass
 
 
 class TT2DPoints(WithMaterialID, TT2DNode):

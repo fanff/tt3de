@@ -1,12 +1,12 @@
 use nalgebra_glm::vec2;
 
-use crate::{drawbuffer::drawbuffer::DrawBuffer, raster::vertex::Vertex};
+use crate::raster::vertex::Vertex;
 
-use super::primitivbuffer::PrimitivReferences;
+use super::{primitivbuffer::PrimitivReferences, FragmentSink};
 
 /// Raster a line between two points
-pub fn raster_line<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn raster_line<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     pa: &Vertex,
     pb: &Vertex,
@@ -83,6 +83,7 @@ pub fn raster_line<const DEPTHCOUNT: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drawbuffer::drawbuffer::DrawBuffer;
 
     #[test]
     fn test_raster_line() {

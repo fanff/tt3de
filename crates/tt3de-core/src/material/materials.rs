@@ -76,6 +76,28 @@ impl Material {
             _ => GlyphPolicy::PreserveExisting,
         }
     }
+
+    /// `true` for a material whose empty fragments are dropped by the rasterizer (alpha
+    /// test), instead of hiding what is behind them: see
+    /// [`crate::raster::raster_all_cutout`]. A fragment is empty when the material gives
+    /// alpha 0 to both the front and the back colors of the cell.
+    pub fn cutout(&self) -> bool {
+        match self {
+            Material::BaseTexture(t) => t.cutout,
+            Material::Shader(s) => s.cutout,
+            _ => false,
+        }
+    }
+
+    /// Changes [`Self::cutout`]. Returns `false` for a material that has no such flag.
+    pub fn set_cutout(&mut self, cutout: bool) -> bool {
+        match self {
+            Material::BaseTexture(t) => t.cutout = cutout,
+            Material::Shader(s) => s.cutout = cutout,
+            _ => return false,
+        }
+        true
+    }
 }
 pub trait RenderMaterial<const TEXTURE_BUFFER_SIZE: usize, const DEPTHLAYER: usize> {
     fn render_mat(

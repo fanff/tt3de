@@ -128,14 +128,24 @@ class Test_GeometryBuffer(unittest.TestCase):
         geom_buffer.clear()
         self.assertEqual(geom_buffer.geometry_count(), 0)
 
-    def test_buffer_overflow(self):
-        """Test it does not crash and ignore stuff."""
-        geom_buffer = GeometryBufferPy(
-            10
-        )  # Start with a small buffer size to test resizing
+    def test_buffer_grows_past_its_first_size(self):
+        geom_buffer = GeometryBufferPy(10)
         for i in range(100):  # Add more items than the initial size
+            self.assertEqual(geom_buffer.add_point_3d(0, 0, 100, 200), i)
+
+        self.assertEqual(geom_buffer.geometry_count(), 100)
+        self.assertGreaterEqual(geom_buffer.capacity(), 100)
+        geom_buffer.clear()
+        self.assertEqual(geom_buffer.geometry_count(), 0)
+
+    def test_fixed_buffer_overflow_raises(self):
+        geom_buffer = GeometryBufferPy(10, growable=False)
+        for i in range(10):
+            geom_buffer.add_point_3d(0, 0, 100, 200)
+        with self.assertRaisesRegex(RuntimeError, "geometry buffer is full"):
             geom_buffer.add_point_3d(0, 0, 100, 200)
 
         self.assertEqual(geom_buffer.geometry_count(), 10)
+        self.assertEqual(geom_buffer.capacity(), 10)
         geom_buffer.clear()
         self.assertEqual(geom_buffer.geometry_count(), 0)

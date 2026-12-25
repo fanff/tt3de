@@ -169,6 +169,8 @@ class TT3DViewStandAlone(Container):
             return self.update_frame_debugged()
         if self.size.width > 1 and self.size.height > 1:
             ts = time()
+            # tt_Time, tt_DeltaTime and tt_Frame of every shader that reads them
+            self.rc.set_clock(self.time_since_start())
             self.update_step(
                 min(ts - self.last_frame_time, 0.5)
             )  # time since last frame
@@ -187,6 +189,7 @@ class TT3DViewStandAlone(Container):
     def update_frame_debugged(self):
         if self.size.width > 1 and self.size.height > 1:
             ts = time()
+            self.rc.set_clock(self.time_since_start())
             self.update_step(
                 min(ts - self.last_frame_time, 0.5)
             )  # time since last frame

@@ -215,9 +215,10 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
             crate::geombuffer::GeomElement::Point3D(p) => {
                 //grab the vertex idx
                 let point_vertex_idx = p.point_start;
+                let (model, view) = transform_pack.model_and_view_3d(p.geom_ref.node_id);
                 vertex_buffer_3d.apply_mvp(
-                    transform_pack.get_node_transform(p.geom_ref.node_id),
-                    &transform_pack.view_matrix_3d,
+                    &model,
+                    &view,
                     &transform_pack.projection_matrix_3d,
                     point_vertex_idx,
                     point_vertex_idx + 1,
@@ -243,9 +244,10 @@ pub fn build_primitives<const PIXCOUNT: usize, DEPTHACC: Number>(
                 }
             }
             crate::geombuffer::GeomElement::Line3D(points) => {
+                let (model, view) = transform_pack.model_and_view_3d(points.geom_ref.node_id);
                 vertex_buffer_3d.apply_mvp(
-                    transform_pack.get_node_transform(points.geom_ref.node_id),
-                    &transform_pack.view_matrix_3d,
+                    &model,
+                    &view,
                     &transform_pack.projection_matrix_3d,
                     points.point_start,
                     points.point_start + points.point_count,

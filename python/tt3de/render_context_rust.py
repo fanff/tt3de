@@ -106,6 +106,57 @@ class RustRenderContext:
 
         self.drawing_buffer.hard_clear(1000.0)
         self.roots_nodes: List[Union["TT3DNode", "TT2DNode"]] = []
+        # the clock given to the shaders, see ``set_clock``
+        self.clock_time: float | None = None
+        self.clock_frame: int = -1
+
+    def set_global_uniform(self, name: str, value) -> int:
+        """
+        Give a value to the uniform ``name`` of every shader that declares it.
+
+        One call replaces a loop over the materials, for what is the same everywhere:
+        the fog distance, the color of the night, a flash::
+
+            rc.set_global_uniform("u_fog", 14.0)       # once
+            rc.set_global_uniform("u_flash", amount)   # when it changes
+
+        The shaders added later get the value too, in place of the one they were
+        compiled with. Returns the number of shaders written now.
+
+        A value given to one material after this call
+        (``material_buffer.set_shader_uniform``) replaces the global one for that
+        material, until the next ``set_global_uniform`` of the same name. A value of a
+        node (``node.set_uniform``) always comes first.
+
+        Raises ``TypeError``, and changes nothing, when a shader declares ``name``
+        with another type.
+        """
+        return self.material_buffer.set_global_uniform(name, value)
+
+    def set_clock(
+        self,
+        time: float,
+        delta_time: float | None = None,
+        frame: int | None = None,
+    ) -> None:
+        """
+        Give the time of the frame to every shader: ``tt_Time``, ``tt_DeltaTime``, ``tt_Frame``.
+
+        ``TT3DViewStandAlone`` calls it before each frame, with the time since the
+        start: a shader that reads ``tt_Time`` needs no other call. With your own
+        loop, call it once per frame before ``render``.
+
+        Without ``delta_time``, it is the time since the previous call (0 the first
+        time). Without ``frame``, the calls are counted from 0.
+
+        A material whose time was set with ``material_buffer.set_shader_time`` keeps
+        that time: use it for a material that runs on its own clock.
+        """
+        if delta_time is None:
+            delta_time = 0.0 if self.clock_time is None else time - self.clock_time
+        self.clock_frame = self.clock_frame + 1 if frame is None else frame
+        self.clock_time = time
+        self.material_buffer.set_clock(time, max(delta_time, 0.0), self.clock_frame)
 
     def update_wh(self, w, h):
         if w != self.width or h != self.height:
@@ -187,6 +238,8 @@ class RustRenderContext:
 
         self.transform_buffer.set_projection_matrix(camera.perspective_matrix)
         self.light_buffer.update_view_space(view_matrix_3d)
+        # tt_Near and tt_Far of the shaders that declare them
+        self.material_buffer.set_camera_clip(camera.dist_min, camera.dist_max)
 
         # build the primitives in the primitive buffer using the projected geometry
         self.primitive_buffer.clear()
@@ -200,11 +253,16 @@ class RustRenderContext:
             self.drawing_buffer,
             self.primitive_buffer,
         )
+        # The rasterizer gets the materials: a cutout material is shaded there, to drop
+        # the cells it leaves empty.
         raster_all_py(
             self.primitive_buffer,
             self.vertex_buffer,
             self.drawing_buffer,
             pass_filter="opaque",
+            material_buffer=self.material_buffer,
+            texture_buffer=self.texture_buffer,
+            light_buffer=self.light_buffer,
         )
         if self._material_parallel_threads is None:
             apply_material_py(
@@ -232,6 +290,9 @@ class RustRenderContext:
             self.vertex_buffer,
             self.drawing_buffer,
             pass_filter="transparent",
+            material_buffer=self.material_buffer,
+            texture_buffer=self.texture_buffer,
+            light_buffer=self.light_buffer,
         )
         apply_material_py(
             self.material_buffer,
