@@ -64,6 +64,10 @@ impl MaterialBuffer {
             .iter()
             .any(|mat| matches!(mat, Material::Shader(shader) if shader.reads_previous_frame))
     }
+    /// `true` when a material of the buffer is a cutout (see [`Material::cutout`]).
+    pub fn has_cutout(&self) -> bool {
+        self.mats[..self.current_size].iter().any(Material::cutout)
+    }
     pub fn set_material(&mut self, idx: usize, mat: Material) {
         self.mats[idx] = mat;
     }
@@ -139,6 +143,35 @@ pub fn apply_material<const SIZE: usize, const DEPTHLAYER: usize>(
         texture_buffer,
         uv_buffer,
     );
+}
+
+/// `true` when `material` draws something for a fragment: shaded on an empty cell, it
+/// gives an alpha above 0 to the front or to the back color.
+///
+/// This is the test of the cutout materials (see [`Material::cutout`]). The material
+/// runs on the calling thread, as in a material pass: start the pass first with
+/// [`bump_material_apply_generation_for_pass`], or a shader may run with the uniforms it
+/// had the last time.
+pub fn material_draws_fragment<const SIZE: usize, const DEPTHLAYER: usize>(
+    material: &Material,
+    pixinfo: &PixInfo<f32>,
+    primitive_element: &crate::primitivbuffer::primitivbuffer::PrimitiveElements,
+    texture_buffer: &TextureBuffer<SIZE>,
+    uv_buffer: &UVBuffer<f32>,
+    depth_cell: &DepthBufferCell<f32, DEPTHLAYER>,
+    depth_layer: usize,
+) -> bool {
+    let mut cell = CanvasCell::default();
+    material.render_mat(
+        &mut cell,
+        depth_cell,
+        depth_layer,
+        pixinfo,
+        primitive_element,
+        texture_buffer,
+        uv_buffer,
+    );
+    cell.front_color.a > 0 || cell.back_color.a > 0
 }
 
 pub fn apply_noise<T: Number>(noise: &NoiseMaterial, _pixinfo: &PixInfo<T>, u: f32, v: f32) -> f32 {

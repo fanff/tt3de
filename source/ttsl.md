@@ -241,6 +241,14 @@ Put sprite quads on the transparent pass (``node.transparent = True``) and
 use ``ShaderPy(..., blend_mode="alpha_blend", glyph_policy="replace_from_shader")``.
 ``RasterFont`` does this for glyph materials.
 
+Alpha 0 shows the opaque canvas, but the quad still takes the cell: another
+transparent shape behind it is hidden, as each pass keeps one surface per cell.
+With ``ShaderPy(..., cutout=True)`` a cell where the shader returns alpha 0 for
+**both** halves is dropped by the rasterizer, and what is behind shows there.
+The shader then runs twice on the cells it draws: once for this test and once
+for the picture. See *A sprite on one quad* in [High Level API](high_level_api.rst)
+and *Cutout materials* in [Low Level API](low_level_api.rst).
+
 #### 1) Single raster path (one UV, no double raster)
 
 Use one sampled texel and apply one alpha test. If transparent, return zero

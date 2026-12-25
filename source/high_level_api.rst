@@ -857,6 +857,90 @@ One point is one node: a few hundred of them need a larger
 ``transform_buffer_size`` (see `Buffer sizes`_). Working reference:
 ``demos/3d/winter_night.py`` (snowflakes and the star).
 
+A sprite on one quad
+^^^^^^^^^^^^^^^^^^^^
+
+A sprite is a picture with empty texels around the drawing. Put it on one quad
+and give its material ``cutout=True``: the cells that the sprite leaves empty
+hide nothing, so the sprites and the walls behind show around it. Without the
+flag, the nearest quad takes its whole rectangle, and what is behind is lost.
+
+.. code-block:: python
+
+    from pyglm import glm
+    from tt3de.prefab3d import Prefab3D
+    from tt3de.tt3de import find_glyph_indices_py, materials
+    from tt3de.ttsl.compiler import all_passes_compilation
+
+    # Alpha 0 for an empty texel, for each half of the cell.
+    SPRITE_SRC = """
+    def sprite(tt_TexCoord0: vec2, tt_TexCoord1: vec2) -> tuple[vec4, vec4, int]:
+        top: vec4 = tt_texture(u_tex, tt_TexCoord0)
+        low: vec4 = tt_texture(u_tex, tt_TexCoord1)
+        front: vec4 = vec4(0.0, 0.0, 0.0, 0.0)
+        back: vec4 = vec4(0.0, 0.0, 0.0, 0.0)
+        if top.w > 0.5:
+            front = vec4(top.x, top.y, top.z, 1.0)
+        if low.w > 0.5:
+            back = vec4(low.x, low.y, low.z, 1.0)
+        return (front, back, 0)
+    """
+
+    def initialize(self):
+        # pixels: (r, g, b, a) tuples, the bottom row first; a = 0 where empty
+        texture = self.rc.texture_buffer.add_texture(
+            width, height, pixels, False, False, "nearest"
+        )
+        bytecode, registers = all_passes_compilation(SPRITE_SRC, "sprite", {"u_tex": int})
+        registers.set_variable("u_tex", texture)
+        material = self.rc.material_buffer.add_shader(
+            materials.ShaderPy(
+                bytecode,
+                default_glyph=find_glyph_indices_py("▀"),
+                register_seed=registers.get_register_list(),
+                ssa_json=registers.ssa_json(),
+                blend_mode="alpha_blend",
+                glyph_policy="replace_from_shader",
+                cutout=True,
+            )
+        )
+        self.enemy = Prefab3D.unitary_square()
+        self.enemy.material_id = material
+        self.enemy.transparent = True  # before append_root / add_child
+        self.rc.append_root(self.enemy)
+
+    def update_step(self, delta_time):
+        # stand up at (x, z), 2 units high, and face the camera
+        self.enemy.set_local_transform(
+            glm.translate(glm.vec3(x, 0.0, z))
+            * glm.rotate(self.camera.yaw, glm.vec3(0, 1, 0))
+            * glm.scale(glm.vec3(2.0 * width / height, 2.0, 1.0))
+            * glm.translate(glm.vec3(-0.5, 0.0, 0.0))
+        )
+
+What to know:
+
+- **One quad per sprite, whatever its outline.** For an animation, store the
+  frames side by side in one texture, and choose the frame in the shader from a
+  uniform (see `Changing a uniform at run time`_). The mesh stays the same.
+- ``transparent = True`` with ``alpha_blend`` gives outlines of half a cell: the
+  empty half of a cell shows the opaque scene behind. A cutout also works on an
+  opaque node; the outline then follows whole cells.
+- Without a shader, ``BaseTexturePy(..., cutout=True)`` does the same for the
+  texels with alpha 0, and for the spaces of a text texture.
+- The shader of a cutout runs once more on the cells of the quad that nothing
+  hides yet, to know if they are empty. Keep it short when many sprites cover
+  each other.
+- Two sprites of the transparent pass that overlap: the nearest one wins each
+  cell it draws in. On the cells of its outline, its empty half shows the
+  opaque scene, not the sprite behind.
+- ``self.rc.material_buffer.set_cutout(material, False)`` turns the flag off for
+  a material that is already in the buffer.
+
+The rules of the rasterizer are in *Cutout materials* in :doc:`low_level_api`.
+Working reference: ``demos/3d/sprite_wood.py``, a wood of 120 sprites where
+``c`` turns the cutout off and on.
+
 Lat-long UV sphere
 ^^^^^^^^^^^^^^^^^^
 

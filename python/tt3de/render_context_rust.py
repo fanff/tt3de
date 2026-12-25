@@ -146,11 +146,16 @@ class RustRenderContext:
             self.drawing_buffer,
             self.primitive_buffer,
         )
+        # The rasterizer gets the materials: a cutout material is shaded there, to drop
+        # the cells it leaves empty.
         raster_all_py(
             self.primitive_buffer,
             self.vertex_buffer,
             self.drawing_buffer,
             pass_filter="opaque",
+            material_buffer=self.material_buffer,
+            texture_buffer=self.texture_buffer,
+            light_buffer=self.light_buffer,
         )
         if self._material_parallel_threads is None:
             apply_material_py(
@@ -178,6 +183,9 @@ class RustRenderContext:
             self.vertex_buffer,
             self.drawing_buffer,
             pass_filter="transparent",
+            material_buffer=self.material_buffer,
+            texture_buffer=self.texture_buffer,
+            light_buffer=self.light_buffer,
         )
         apply_material_py(
             self.material_buffer,

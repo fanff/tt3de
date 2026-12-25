@@ -267,6 +267,21 @@ class MaterialBufferPy:
         """
         ...
 
+    def is_cutout(self, material_idx: int) -> bool:
+        """
+        ``True`` when the material is a cutout: the cells it leaves empty (alpha 0 for
+        the front and the back colors) are dropped by the rasterizer and hide nothing.
+        """
+        ...
+
+    def set_cutout(self, material_idx: int, cutout: bool) -> None:
+        """
+        Turns the cutout of a material on or off, from the next render.
+
+        Raises ``ValueError`` for a material that is not a shader or a base texture.
+        """
+        ...
+
     def set_shader_time(self, material_idx: int, time_seconds: float) -> None:
         """
         Updates a shader material `tt_Time` uniform in place.
@@ -994,3 +1009,27 @@ def build_primitives_py(
     """
     ...
 
+
+def raster_all_py(
+    pb: PrimitiveBufferPy,
+    vbuffpy: VertexBufferPy,
+    db: DrawingBufferPy,
+    pass_filter: str | None = None,
+    material_buffer: MaterialBufferPy | None = None,
+    texture_buffer: TextureBufferPy | None = None,
+    light_buffer: object | None = None,
+) -> None:
+    """
+    Rasterizes the primitives of a pass in the drawing buffer.
+
+    ``pass_filter`` is ``"opaque"`` (the default) or ``"transparent"``.
+
+    With ``material_buffer`` and ``texture_buffer``, the cutout materials are taken
+    into account: a cell such a material leaves empty is dropped, and what is behind
+    stays visible. Give ``light_buffer`` (a ``LightBufferPy``) too when the cutout
+    shaders read lights. Without the two buffers, every material is drawn as a full
+    shape.
+
+    Raises ``ValueError`` when only one of the two buffers is given.
+    """
+    ...

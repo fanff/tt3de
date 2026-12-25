@@ -39,6 +39,9 @@ pub struct ShaderMaterial {
     pub default_glyph: Option<u8>,
     pub blend_mode: BlendMode,
     pub glyph_policy: GlyphPolicy,
+    /// A cell the shader leaves empty hides nothing: see
+    /// [`super::materials::Material::cutout`].
+    pub cutout: bool,
     /// Type and register of every named input of the shader (uniforms and built-ins),
     /// as listed by the compiled module. See [`ShaderMaterial::set_uniform`].
     pub uniforms: Arc<HashMap<String, (IrTy, usize)>>,
@@ -362,6 +365,7 @@ impl ShaderMaterial {
             default_glyph: None,
             blend_mode: BlendMode::Replace,
             glyph_policy: GlyphPolicy::PreserveExisting,
+            cutout: false,
         }
     }
 
@@ -548,6 +552,11 @@ impl ShaderMaterial {
 
     pub fn with_glyph_policy(mut self, glyph_policy: GlyphPolicy) -> Self {
         self.glyph_policy = glyph_policy;
+        self
+    }
+
+    pub fn with_cutout(mut self, cutout: bool) -> Self {
+        self.cutout = cutout;
         self
     }
 }
@@ -1144,29 +1153,40 @@ mod tests {
             .with_seed_registers(ShaderSeedRegisters::from_registers(regs));
 
         let mut cell = CanvasCell::default();
-        shader.render_mat(
-            &mut cell,
-            &depth_cell,
-            0,
-            &pixinfo,
-            &primitive_element,
-            &texture_buffer,
-            &uv_buffer,
-        );
-        let first = cell.front_color;
-        assert_eq!(first, Color::new(51, 102, 153, 255));
+        let generation = || MATERIAL_APPLY_GENERATION.load(Ordering::Relaxed);
+        // A test that starts a pass on another thread in between makes the second call a
+        // miss: only two calls of the same generation show the cache.
+        loop {
+            let started_at = generation();
+            shader.seed_regs.set_v4(7, vec4(0.2, 0.4, 0.6, 1.0));
+            super::test_only_force_tls_shader_cache_miss();
+            shader.render_mat(
+                &mut cell,
+                &depth_cell,
+                0,
+                &pixinfo,
+                &primitive_element,
+                &texture_buffer,
+                &uv_buffer,
+            );
+            let first = cell.front_color;
+            assert_eq!(first, Color::new(51, 102, 153, 255));
 
-        shader.seed_regs.set_v4(7, vec4(0.0, 1.0, 0.0, 1.0));
-        shader.render_mat(
-            &mut cell,
-            &depth_cell,
-            0,
-            &pixinfo,
-            &primitive_element,
-            &texture_buffer,
-            &uv_buffer,
-        );
-        assert_eq!(first, cell.front_color);
+            shader.seed_regs.set_v4(7, vec4(0.0, 1.0, 0.0, 1.0));
+            shader.render_mat(
+                &mut cell,
+                &depth_cell,
+                0,
+                &pixinfo,
+                &primitive_element,
+                &texture_buffer,
+                &uv_buffer,
+            );
+            if generation() == started_at {
+                assert_eq!(first, cell.front_color);
+                break;
+            }
+        }
 
         super::test_only_force_tls_shader_cache_miss();
         shader.render_mat(

@@ -221,6 +221,31 @@ impl MaterialBufferPy {
         Ok(self.content.add_material(Material::Shader(native)))
     }
 
+    /// ``True`` when the material is a cutout: its empty cells (alpha 0 for the front and
+    /// the back colors) are dropped by the rasterizer and hide nothing.
+    fn is_cutout(&self, material_idx: usize) -> PyResult<bool> {
+        if material_idx >= self.content.current_size {
+            return Err(PyValueError::new_err("material_idx out of range"));
+        }
+        Ok(self.content.mats[material_idx].cutout())
+    }
+
+    /// Turn the cutout of a material on or off, from the next render.
+    ///
+    /// Raises ``ValueError`` for a material that is not a shader or a base texture.
+    fn set_cutout(&mut self, material_idx: usize, cutout: bool) -> PyResult<()> {
+        if material_idx >= self.content.current_size {
+            return Err(PyValueError::new_err("material_idx out of range"));
+        }
+        if self.content.mats[material_idx].set_cutout(cutout) {
+            Ok(())
+        } else {
+            Err(PyValueError::new_err(
+                "only a Shader or a BaseTexture material can be a cutout",
+            ))
+        }
+    }
+
     fn clear(&mut self) {
         self.content.clear()
     }

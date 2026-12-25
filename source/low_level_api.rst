@@ -130,6 +130,9 @@ To draw it without a shader, use a ``BaseTexturePy`` material with
 - A space leaves the cell as it is. On an opaque node this is the cleared canvas, so
   set ``transparent`` to see what is behind. The ``blend_mode`` and ``glyph_policy``
   above are needed for a transparent node, and have no effect on an opaque one.
+- A space still takes the cell: another text behind it, in the same pass, is hidden.
+  Add ``cutout=True`` to the material and the spaces hide nothing, see
+  `Cutout materials`_.
 - Every other glyph is drawn, also glyph 0, which is ``!``.
 - Keep ``back=False``: with ``back=True`` the background gets the color of the text.
 - The text is sampled like any texture. For one character per cell, the shape must
@@ -217,6 +220,76 @@ first, then drawing transparent geometry back-to-front with blending enabled
 and depth writes disabled, or by using advanced techniques such as depth
 peeling, A-buffers, or K-buffers.
 
+Cutout materials
+^^^^^^^^^^^^^^^^
+
+Each pass keeps one surface per cell: the nearest one. The material runs after,
+on that surface only. So a quad that draws a sprite hides what is behind its
+whole rectangle, also where the sprite is empty.
+
+A **cutout** material changes this. ``BaseTexturePy`` and ``ShaderPy`` take
+``cutout=True``:
+
+.. code-block:: python
+
+    sprite = materials.ShaderPy(
+        bytecode,
+        register_seed=registers.get_register_list(),
+        ssa_json=registers.ssa_json(),
+        blend_mode="alpha_blend",
+        glyph_policy="replace_from_shader",
+        cutout=True,
+    )
+
+For a primitive with a cutout material, the rasterizer runs the material on each
+fragment that passes the depth test. When the result is empty, the fragment is
+dropped: it does not take the cell, and its depth is not written. The surface
+behind stays, or comes later, in any order of the primitives.
+
+- A fragment is **empty** when the front color and the back color both have
+  alpha 0. A shader returns ``vec4(0.0, 0.0, 0.0, 0.0)`` twice for it. A
+  ``BaseTexturePy`` gives it for texels with alpha 0, and for the spaces of a
+  text texture.
+- The test is per cell. A cell where only one half is drawn is kept. In the
+  transparent pass the other half is blended with the opaque picture: put the
+  sprites there (``node.transparent = True``) for outlines of half a cell. In
+  the opaque pass the whole cell belongs to the sprite.
+- A sprite of the transparent pass that is behind such an outline cell does not
+  show in its empty half: the pass still keeps one surface per cell.
+- The flag works in both passes and for every primitive (triangles, lines,
+  points, rectangles).
+- ``material_buffer.set_cutout(material_id, True)`` changes the flag of a
+  material of the buffer, and ``is_cutout(material_id)`` reads it. Other
+  material modes raise ``ValueError``: they have no empty part.
+
+**Cost.** The material of a cutout runs once more than usual: for the test, on
+one thread, on every fragment that reaches the depth test in front of what is
+already there. Then the winner of the cell is shaded as usual. With many sprites
+over each other, the test is the larger part: in ``demos/3d/sprite_wood.py``
+(about 120 sprites, 120x40 cells) a frame takes 3.7 ms with the cutout and
+1.9 ms without. Scenes that have no cutout material pay nothing.
+
+``raster_all_py`` needs the buffers that the materials read. ``RustRenderContext``
+passes them. In your own pipeline:
+
+.. code-block:: python
+
+    raster_all_py(
+        primitive_buffer,
+        vertex_buffer,
+        drawing_buffer,
+        pass_filter="transparent",
+        material_buffer=material_buffer,  # both, or none of the two
+        texture_buffer=texture_buffer,
+        light_buffer=light_buffer,        # optional: for shaders that read lights
+    )
+
+Without ``material_buffer`` and ``texture_buffer``, the ``cutout`` flags are
+ignored and every primitive takes its whole shape.
+
+Working references: ``demos/3d/sprite_wood.py`` (press ``c`` to compare) and
+``tests/tt3de/test_cutout.py``.
+
 Migration note
 ^^^^^^^^^^^^^^
 
@@ -282,6 +355,8 @@ BaseTexture
   for the color sample, ``glyph_texture_idx`` (+ ``glyph_texture_subid``)
   for the glyph-selection sample
 - ``glyph_method`` — see `Glyph mapping methods`_ below
+- ``cutout`` — ``True`` so that texels with alpha 0 hide nothing, see
+  `Cutout materials`_
 
 .. code-block:: python
 
@@ -361,6 +436,9 @@ inputs they feed: ``time_f32_reg``, ``delta_time_f32_reg``, ``frame_i32_reg``,
 ``front_facing_bool_reg``, ``frag_depth_f32_reg``, ``line_coord_f32_reg``,
 ``point_coord_v2_reg``. Each register index comes from
 ``reg_settings.var_name_to_registers[<name>]`` after compilation.
+
+``cutout=True`` makes the cells where the shader returns alpha 0 for both halves
+hide nothing: see `Cutout materials`_.
 
 In-place uniform updates avoid rebuilding the material:
 
@@ -463,6 +541,7 @@ Raster
 Inputs:
 
 - Primitive Buffer
+- Material Buffer and Texture Buffer, for the primitives with a cutout material
 
 Actions:
 
@@ -474,6 +553,8 @@ Actions:
   - Interpolated normals
   - Interpolated UVs
 
+- For a `cutout material <Cutout materials_>`_, run the material on the pixel and
+  drop the pixel when the material draws nothing there
 - Store all per-pixel metadata in the **PixInfo** structure of the Drawing Buffer
 
 Output:
