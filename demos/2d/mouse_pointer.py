@@ -23,6 +23,8 @@ from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import find_glyph_indices_py  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DNode, TT2DUnitSquare
 
+DEMO_TAGS = ("basics", "interactive", "textures", "transparency", "text", "assets")
+
 POINTER_NAME = "mouse_pointer"
 CROSS_NAME = "cross"
 POINTER_SIZE = 1.0
@@ -71,7 +73,7 @@ class MousePointerView(TT3DViewStandAlone):
         self._place_pointer()
 
     def post_render_step(self) -> None:
-        pass
+        self.rc.draw_text(self.rc.height - 1, 1, "click: arrow / cross", (150, 150, 150))
 
     async def on_event(self, event: events.Event) -> None:
         await super().on_event(event)

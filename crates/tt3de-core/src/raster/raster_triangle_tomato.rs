@@ -1,8 +1,8 @@
 use nalgebra_glm::{vec2, TVec2};
 
-use crate::drawbuffer::drawbuffer::{triangle_front_facing_submission_order_xy, DrawBuffer};
+use crate::drawbuffer::drawbuffer::triangle_front_facing_submission_order_xy;
 
-use super::{primitivbuffer::PrimitivReferences, Vertex};
+use super::{primitivbuffer::PrimitivReferences, FragmentSink, Vertex};
 
 /// Draws a triangle with a flat bottom edge.
 ///
@@ -32,13 +32,13 @@ use super::{primitivbuffer::PrimitivReferences, Vertex};
 ///
 /// # Type Parameters
 ///
-/// - `DEPTHCOUNT`: The number of depth layers in the drawing buffer.
+/// - `S`: Where the fragments are written, a drawing buffer most of the time.
 ///
 /// # Remarks
 ///
 /// The ordering of the vertices simplifies the rasterization process for triangles with a flat bottom edge.
-pub fn draw_flat_bottom_triangle<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn draw_flat_bottom_triangle<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     pa: &Vertex,
     pb: &Vertex,
@@ -93,13 +93,13 @@ pub fn draw_flat_bottom_triangle<const DEPTHCOUNT: usize>(
 ///
 /// # Type Parameters
 ///
-/// - `DEPTHCOUNT`: The number of depth layers in the drawing buffer.
+/// - `S`: Where the fragments are written, a drawing buffer most of the time.
 ///
 /// # Remarks
 ///
 /// This ordering simplifies the rasterization process for flat top triangles.
-pub fn draw_flat_top_triangle<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn draw_flat_top_triangle<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     pa: &Vertex,
     pb: &Vertex,
@@ -158,14 +158,14 @@ pub fn draw_flat_top_triangle<const DEPTHCOUNT: usize>(
 ///
 /// # Type Parameters
 ///
-/// - `DEPTHCOUNT`: The number of depth layers in the drawing buffer.
+/// - `S`: Where the fragments are written, a drawing buffer most of the time.
 ///
 /// # Remarks
 ///
 /// This interpolation-based approach enables smooth gradients and attribute transitions along the triangle edges,
 /// simplifying the rasterization process for triangles with a flat side.
-pub fn draw_flat_triangle<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn draw_flat_triangle<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     pa: &Vertex,
     _pb: &Vertex,
@@ -189,7 +189,7 @@ pub fn draw_flat_triangle<const DEPTHCOUNT: usize>(
     // 2. Clamping the result to not exceed the drawing buffer's row count.
     let row_end = (pc.pos.y - 0.5f32)
         .ceil()
-        .min(drawing_buffer.row_count as f32) as usize;
+        .min(drawing_buffer.row_count() as f32) as usize;
 
     // do interpolant prestep
     // Advance both the left and right edge interpolants to the center of the starting scanline.
@@ -211,7 +211,7 @@ pub fn draw_flat_triangle<const DEPTHCOUNT: usize>(
         let col_start = (left_edge_interpolant.pos.x - 0.5f32).ceil().max(0.0) as usize;
         let col_end = (right_edge_interpolant.pos.x - 0.5f32)
             .ceil()
-            .min((drawing_buffer.col_count - 1) as f32) as usize;
+            .min(drawing_buffer.col_count() as f32) as usize;
 
         #[cfg(test)]
         {
@@ -278,8 +278,8 @@ pub fn draw_flat_triangle<const DEPTHCOUNT: usize>(
 /// Credits to planetchili for the original code
 ///
 ///
-pub fn tomato_draw_triangle<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn tomato_draw_triangle<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     pa: &Vertex,
     pb: &Vertex,
@@ -372,8 +372,8 @@ pub fn tomato_draw_triangle<const DEPTHCOUNT: usize>(
     }
 }
 
-pub fn draw_flat_triangle_double_raster<const DEPTHCOUNT: usize>(
-    drawing_buffer: &mut DrawBuffer<DEPTHCOUNT, f32>,
+pub fn draw_flat_triangle_double_raster<S: FragmentSink>(
+    drawing_buffer: &mut S,
     prim_ref: &PrimitivReferences,
     pa: &Vertex,
     _pb: &Vertex,
@@ -399,7 +399,7 @@ pub fn draw_flat_triangle_double_raster<const DEPTHCOUNT: usize>(
     // 2. Clamping the result to not exceed the drawing buffer's row count.
     let row_end = (pc.pos.y - 0.5f32)
         .ceil()
-        .min(drawing_buffer.row_count as f32) as usize;
+        .min(drawing_buffer.row_count() as f32) as usize;
 
     // --- Interpolant Pre-step for Vertical Position ---
     // Advance both the left and right edge interpolants to the center of the starting scanline.
@@ -422,7 +422,7 @@ pub fn draw_flat_triangle_double_raster<const DEPTHCOUNT: usize>(
         let col_start = (left_edge_interpolant.pos.x - 0.5f32).ceil().max(0.0) as usize;
         let col_end = (right_edge_interpolant.pos.x - 0.5f32)
             .ceil()
-            .min((drawing_buffer.col_count) as f32) as usize;
+            .min(drawing_buffer.col_count() as f32) as usize;
 
         #[cfg(test)]
         {

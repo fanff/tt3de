@@ -29,6 +29,14 @@ class ToGlyphMethodPyStatic(ToGlyphMethodPy):
 
     def __init__(self, glyph_idx: int) -> "ToGlyphMethodPyStatic": ...
 
+class ToGlyphMethodPyFromAlpha(ToGlyphMethodPy):
+    """
+    The alpha of the glyph texture is the glyph index, as in a texture made with
+    ``TextureBufferPy.add_text_texture``. A space leaves the cell untouched.
+    """
+
+    def __init__(self) -> "ToGlyphMethodPyFromAlpha": ...
+
 class ToGlyphMethodPyMap4Luminance(ToGlyphMethodPy):
     glyph_idx: tuple[int, int, int, int]
     # glyph_set: (u8, u8, u8, u8)
@@ -50,6 +58,10 @@ class BaseTexturePy(MaterialPy):
     front_uv_0: bool
     back_uv_0: bool
     glyph_method: "ToGlyphMethodPy"
+    blend_mode: str
+    glyph_policy: str
+    cutout: bool
+    """A texel that draws nothing (alpha 0) hides nothing: the rasterizer drops it."""
 
     def __init__(
         self,
@@ -64,6 +76,9 @@ class BaseTexturePy(MaterialPy):
         front_uv_0: bool = True,
         back_uv_0: bool = True,
         glyph_method: "ToGlyphMethodPy" = ...,
+        blend_mode: str | None = None,
+        glyph_policy: str | None = None,
+        cutout: bool = False,
     ) -> "BaseTexturePy": ...
 
 class ShaderPy(MaterialPy):
@@ -81,6 +96,13 @@ class ShaderPy(MaterialPy):
     point_coord_v2_reg: int | None
     default_glyph: int | None
     register_seed: list[dict[int, object]] | None
+    blend_mode: str
+    glyph_policy: str
+    cutout: bool
+    """
+    A cell the shader leaves empty (alpha 0 for the front and the back colors) hides
+    nothing: the rasterizer drops it.
+    """
 
     def __init__(
         self,
@@ -97,7 +119,10 @@ class ShaderPy(MaterialPy):
         frame_i32_reg: int | None = ...,
         near_f32_reg: int | None = ...,
         far_f32_reg: int | None = ...,
+        blend_mode: str | None = None,
+        glyph_policy: str | None = None,
         ssa_json: str | None = ...,
+        cutout: bool = False,
     ) -> "ShaderPy": ...
 
     def run_seeded(self) -> tuple: ...

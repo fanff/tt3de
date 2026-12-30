@@ -933,6 +933,74 @@ def generate_tt_light_accessor_forms() -> List[Form]:
     ]
 
 
+def generate_to_int_form() -> Form:
+    """Float to int conversion, toward zero: i32 = int(f32)."""
+    return Form(
+        {
+            "name": "TO_INT",
+            "type": IRType.I32,
+            "input_types": [IRType.F32],
+            "rust_match_code": """
+            TO_INT => {
+                // Cranelift: fcvt_to_sint_sat
+                None
+            }
+            """,
+        }
+    )
+
+
+def _jit_only_form(name: str, output: IRType, inputs: List[IRType]) -> Form:
+    """Form of an operation that only Cranelift executes (``ir_lower.rs``)."""
+    return Form(
+        {
+            "name": name,
+            "type": output,
+            "input_types": inputs,
+            "rust_match_code": f"""
+            {name} => {{
+                // Lowered by Cranelift
+                None
+            }}
+            """,
+        }
+    )
+
+
+def generate_min_forms() -> List[Form]:
+    """Component-wise minimum: T = min(T, T)."""
+    return [
+        _jit_only_form(f"MIN_{ty.name}", ty, [ty, ty]) for ty in ALL_NUMERIC_TYPES
+    ]
+
+
+def generate_int_forms() -> List[Form]:
+    """Operations on ``int`` values missing from the older groups."""
+    i32 = IRType.I32
+    return [
+        _jit_only_form("TO_FLOAT", IRType.F32, [i32]),
+        _jit_only_form("STORE_I32", i32, [i32]),
+        _jit_only_form("ADD_I32", i32, [i32, i32]),
+        _jit_only_form("SUB_I32", i32, [i32, i32]),
+        _jit_only_form("NEG_I32", i32, [i32]),
+        _jit_only_form("CMP_EQ_I32", IRType.BOOL, [i32, i32]),
+        _jit_only_form("CMP_NE_I32", IRType.BOOL, [i32, i32]),
+    ]
+
+
+def generate_previous_frame_forms() -> List[Form]:
+    """Reads of the previous frame, by uv then by cell (``tt_previous*``)."""
+    return [
+        _jit_only_form(f"TT_PREVIOUS_{name}{suffix}", output, [IRType.V2])
+        for suffix in ("", "_AT")
+        for name, output in (
+            ("FRONT", IRType.V4),
+            ("BACK", IRType.V4),
+            ("GLYPH", IRType.I32),
+        )
+    ]
+
+
 def generate_tt_texture_form() -> Form:
     """Filtered 2D texture sample: vec4 = tt_texture(tex_index i32, uv vec2)."""
     return Form(
@@ -959,6 +1027,11 @@ def generate_tt_texture_form() -> Form:
             """,
         }
     )
+
+
+def generate_tt_texel_form() -> Form:
+    """Exact texel read: vec4 = tt_texel(tex_index i32, col i32, row i32)."""
+    return _jit_only_form("TT_TEXEL", IRType.V4, [IRType.I32] * 3)
 
 
 def generate_all_forms() -> List[CategoryGroup]:
@@ -1025,6 +1098,16 @@ def generate_all_forms() -> List[CategoryGroup]:
         CategoryGroup("Light Accessors", generate_tt_light_accessor_forms()),
         CategoryGroup("Control Flow", generate_jump_forms()),
         CategoryGroup("Return", [generate_return_form()]),
+        # Added after the older groups so that their opcode numbers do not change.
+        CategoryGroup("Conversion", [generate_to_int_form()]),
+        CategoryGroup("Min", generate_min_forms()),
+        CategoryGroup(
+            "Mix (float)",
+            [_jit_only_form("MIX_F32", IRType.F32, [IRType.F32] * 3)],
+        ),
+        CategoryGroup("Int", generate_int_forms()),
+        CategoryGroup("Previous Frame", generate_previous_frame_forms()),
+        CategoryGroup("Texel", [generate_tt_texel_form()]),
     ]
 
     index = 0

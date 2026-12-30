@@ -102,6 +102,9 @@ pub struct BaseTexturePy {
     pub glyph_method: ToGlyphMethodPy,
     blend_mode: BlendMode,
     glyph_policy: GlyphPolicy,
+    /// A texel that draws nothing (alpha 0) hides nothing: the rasterizer drops it.
+    #[pyo3(get, set)]
+    pub cutout: bool,
 }
 impl BaseTexturePy {
     pub fn to_native(&self) -> BaseTexture {
@@ -119,13 +122,14 @@ impl BaseTexturePy {
             to_glyph_method: self.glyph_method.to_method(), //self.glyph_method.to_method(),
             blend_mode: self.blend_mode,
             glyph_policy: self.glyph_policy,
+            cutout: self.cutout,
         }
     }
 }
 #[pymethods]
 impl BaseTexturePy {
     #[new]
-    #[pyo3(signature = (albedo_texture_idx=0, albedo_texture_subid=0, glyph_texture_idx=0, glyph_texture_subid=0, front=true, back=true, glyph=true, front_uv_0=true, back_uv_0=true, glyph_uv_0=true, glyph_method=None, blend_mode=None, glyph_policy=None))]
+    #[pyo3(signature = (albedo_texture_idx=0, albedo_texture_subid=0, glyph_texture_idx=0, glyph_texture_subid=0, front=true, back=true, glyph=true, front_uv_0=true, back_uv_0=true, glyph_uv_0=true, glyph_method=None, blend_mode=None, glyph_policy=None, cutout=false))]
     fn new(
         albedo_texture_idx: usize,
         albedo_texture_subid: usize,
@@ -140,6 +144,7 @@ impl BaseTexturePy {
         glyph_method: Option<ToGlyphMethodPy>,
         blend_mode: Option<&str>,
         glyph_policy: Option<&str>,
+        cutout: bool,
     ) -> PyClassInitializer<Self> {
         let parent = MaterialPy::new();
         let blend_mode = blend_mode
@@ -174,6 +179,7 @@ impl BaseTexturePy {
             glyph_method: glyph_method,
             blend_mode,
             glyph_policy,
+            cutout,
         })
     }
 
@@ -300,6 +306,10 @@ pub struct ShaderPy {
     pub default_glyph: Option<u8>,
     pub blend_mode: BlendMode,
     pub glyph_policy: GlyphPolicy,
+    /// A cell the shader leaves empty (alpha 0 for the front and the back colors) hides
+    /// nothing: the rasterizer drops it.
+    #[pyo3(get, set)]
+    pub cutout: bool,
     /// Same layout as ``RegisterSettings.get_register_list()`` (list of 6 dicts), or ``None``.
     #[pyo3(get, set)]
     pub register_seed: Option<Py<PyAny>>,
@@ -349,7 +359,6 @@ impl ShaderPy {
             .with_time_f32_reg(self.time_f32_reg)
             .with_delta_time_f32_reg(self.delta_time_f32_reg)
             .with_frame_i32_reg(self.frame_i32_reg)
-            .with_resolution_v2_reg(self.resolution_v2_reg)
             .with_near_f32_reg(self.near_f32_reg)
             .with_far_f32_reg(self.far_f32_reg)
             .with_front_facing_bool_reg(self.front_facing_bool_reg)
@@ -358,7 +367,12 @@ impl ShaderPy {
             .with_point_coord_v2_reg(self.point_coord_v2_reg)
             .with_default_glyph(self.default_glyph)
             .with_blend_mode(self.blend_mode)
-            .with_glyph_policy(self.glyph_policy);
+            .with_glyph_policy(self.glyph_policy)
+            .with_cutout(self.cutout);
+        // Without an explicit register, the one found by name (``tt_Resolution``) is kept.
+        if self.resolution_v2_reg.is_some() {
+            mat = mat.with_resolution_v2_reg(self.resolution_v2_reg);
+        }
         if let Some(regs) = seed_registers {
             mat = mat.with_seed_registers(ShaderSeedRegisters::from_registers(regs));
         }
@@ -369,7 +383,7 @@ impl ShaderPy {
 #[pymethods]
 impl ShaderPy {
     #[new]
-    #[pyo3(signature = (bytecode, time_f32_reg=None, delta_time_f32_reg=None, resolution_v2_reg=None, front_facing_bool_reg=None, frag_depth_f32_reg=None, line_coord_f32_reg=None, point_coord_v2_reg=None, default_glyph=None, register_seed=None, frame_i32_reg=None, near_f32_reg=None, far_f32_reg=None, blend_mode=None, glyph_policy=None, ssa_json=None))]
+    #[pyo3(signature = (bytecode, time_f32_reg=None, delta_time_f32_reg=None, resolution_v2_reg=None, front_facing_bool_reg=None, frag_depth_f32_reg=None, line_coord_f32_reg=None, point_coord_v2_reg=None, default_glyph=None, register_seed=None, frame_i32_reg=None, near_f32_reg=None, far_f32_reg=None, blend_mode=None, glyph_policy=None, ssa_json=None, cutout=false))]
     fn new(
         bytecode: &Bound<'_, PyBytes>,
         time_f32_reg: Option<usize>,
@@ -387,6 +401,7 @@ impl ShaderPy {
         blend_mode: Option<&str>,
         glyph_policy: Option<&str>,
         ssa_json: Option<String>,
+        cutout: bool,
     ) -> PyClassInitializer<Self> {
         let parent = MaterialPy::new();
         let bytes = bytecode.as_bytes();
@@ -416,6 +431,7 @@ impl ShaderPy {
             default_glyph,
             blend_mode,
             glyph_policy,
+            cutout,
             register_seed,
         })
     }

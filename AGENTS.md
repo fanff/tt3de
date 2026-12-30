@@ -31,6 +31,28 @@ $env:PYTHONPATH='.'; uv run pytest <test-path-or-args>
 PYTHONPATH=. uv run pytest <test-path-or-args>
 ```
 
+## Demos
+
+- Demos live under `demos/2d/` and `demos/3d/`; `demos/all.py` lists and hosts them. A demo file exposes exactly one `TT3DViewStandAlone` subclass, or a `build_demo_widget()` factory.
+- **A demo describes itself** for the launcher: a docstring whose first line is `Title: summary`, and a module-level `DEMO_TAGS = ("scene", "ttsl", ...)` with exactly one of `basics` / `scene` / `game` plus the technique tags that apply. The tags and their meaning: [`source/demo_gallery.md`](source/demo_gallery.md#tags). `uv run python demos/all.py --list` prints every demo with its tags.
+- **Check performance when you add or change a demo**: run the headless benchmark and compare the result before and after your change.
+
+```bash
+uv run python scripts/dev_demo_bench.py demos/3d/<demo>.py
+```
+
+It reports per-frame timing statistics and a per-phase breakdown (scene code, render stages, conversion to Textual). Options and how to read the report: [`source/demo_benchmark.md`](source/demo_benchmark.md).
+- **List the demo** in [`source/demo_gallery.md`](source/demo_gallery.md), and read that page before writing a new one.
+- **Look at the result without a terminal**: `scripts/dev_tt3de_screenshot.py --app demos/3d/<demo>.py:<AppClass> --time <seconds> -o artifacts/<name>.svg` captures one frame at a chosen moment. Guide: [`source/demo_preview.md`](source/demo_preview.md).
+- **Record a clip to show a demo**: `uv run python scripts/dev_demo_video.py demos/3d/<demo>.py` writes `artifacts/3d_<demo>.mp4` (H.264) and `artifacts/3d_<demo>.gif`: the view alone, no window frame, 20 FPS, simulated clock. It needs `ffmpeg` on `PATH`. Guide: [`source/demo_video.md`](source/demo_video.md).
+
+## Scratch files: `artifacts/`
+
+- Put every temporary file of a work session in **`artifacts/`** at the repository root: screenshots (SVG, PNG), benchmark JSON, debug variants of a demo, throwaway scripts.
+- The folder is listed in `.gitignore`, so nothing in it is ever committed, and it can be deleted at any time. `scripts/dev_tt3de_screenshot.py` and `scripts/dev_demo_bench.py --json` create it when it is missing.
+- Use it to iterate: capture, look, change, capture again. Do not write such files next to the sources, in `source/`, or in `/tmp`.
+- A file that must be kept (for example a screenshot shown in the docs) does not belong there: see [Documentation](#documentation).
+
 ## Documentation
 
 - The `source/` folder is a [Sphinx](https://www.sphinx-doc.org/) documentation project. Generated docs (e.g. `source/opcode_reference.md`) are written there so Sphinx can include them in the built site.
@@ -45,7 +67,7 @@ PYTHONPATH=. uv run pytest <test-path-or-args>
 
  Optional: `uv run --no-sync python scripts/dev_regen_doc_screenshot.py` runs the same capture with `COLORTERM` set for truecolor-friendly exports.
 
- GitHub Actions documentation workflow regenerates these after `maturin develop --uv`, before **`sphinx-build`**. Commit updated screenshots when you touch the dual-panel app so local **`sphinx-build`** stays accurate offline too.
+ The documentation workflow (`docbuild.yml`, currently [off](#repository-and-ci)) regenerates these after `maturin develop --uv`, before **`sphinx-build`**. Commit updated screenshots when you touch the dual-panel app so local **`sphinx-build`** stays accurate offline too.
 
 ## Dependencies
 
@@ -62,6 +84,18 @@ PYTHONPATH=. uv run pytest <test-path-or-args>
 - Run `cargo check --workspace --all-targets` after Rust edits to verify zero warnings.
 - Run `cargo test -p tt3de-core` for Python-independent engine behavior.
 - Run `uv run pytest` after changes that touch Python bindings.
+
+## Repository and CI
+
+- The repository lives on **Gitea**: <https://gitea.home.glhfgg.info/botbot/tt3de> (`origin`, `git@gitea.home.glhfgg.info:botbot/tt3de.git`). It is not on GitHub, so `gh` does not work here: use the `tea` CLI.
+
+```bash
+tea pr create --repo botbot/tt3de --base master --head <branch> --title "feat: <what changed>" --description "<why>"
+tea pr merge --repo botbot/tt3de --style merge <number>
+```
+
+- **CI is off**: Gitea has no runner yet. The workflows are kept in `.github/workflows/` (Gitea reads that folder) with their automatic triggers commented out; uncomment them once a runner exists. This includes the release workflows, so pushing a `v*` tag publishes nothing.
+- Until then, nothing checks a branch for you: run `cargo check --workspace --all-targets`, `cargo test -p tt3de-core` and `uv run pytest` locally before merging.
 
 ## Git workflow
 

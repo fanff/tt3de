@@ -7,6 +7,7 @@ pub trait ToGlyphIndex {
 #[derive(Clone, Copy, Debug)]
 pub enum ToGlyphMethod {
     Static(u8),
+    /// The alpha of the texel is the glyph index, as in a text texture.
     FromAlpha,
     Map4Luminance(u8, u8, u8, u8),
     Map4Color(u8, u8, u8, u8),

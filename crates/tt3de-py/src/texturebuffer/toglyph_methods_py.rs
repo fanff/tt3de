@@ -3,7 +3,7 @@ use pyo3::prelude::*;
 use tt3de_core::texturebuffer::toglyph_methods::ToGlyphMethod;
 
 #[derive(Clone)]
-#[pyclass(subclass)]
+#[pyclass(subclass, from_py_object)]
 pub struct ToGlyphMethodPy {
     pub met_id: usize,
     pub glyph_idx: u8,
@@ -19,6 +19,7 @@ impl ToGlyphMethodPy {
                 self.glyph_set.2,
                 self.glyph_set.3,
             ),
+            2 => ToGlyphMethod::FromAlpha,
             _ => panic!("Unknown ToGlyphMethodPy id"),
         }
     }
@@ -65,5 +66,25 @@ impl ToGlyphMethodPyMap4Luminance {
             glyph_set,
         };
         PyClassInitializer::from(parent).add_subclass(ToGlyphMethodPyMap4Luminance { glyph_set })
+    }
+}
+
+/// Glyph from alpha
+///
+/// The alpha of the glyph texture is the glyph index, as in a texture made with
+/// ``TextureBufferPy.add_text_texture``. A space leaves the cell untouched.
+#[pyclass(extends=ToGlyphMethodPy)]
+#[derive(Clone)]
+pub struct ToGlyphMethodPyFromAlpha {}
+#[pymethods]
+impl ToGlyphMethodPyFromAlpha {
+    #[new]
+    fn new() -> PyClassInitializer<Self> {
+        let parent = ToGlyphMethodPy {
+            met_id: 2,
+            glyph_idx: 0,
+            glyph_set: (0, 0, 0, 0),
+        };
+        PyClassInitializer::from(parent).add_subclass(ToGlyphMethodPyFromAlpha {})
     }
 }

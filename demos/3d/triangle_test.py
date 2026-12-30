@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+"""Triangle test: a few triangles and a point gizmo."""
 
 from pyglm import glm
 
@@ -14,6 +15,8 @@ from tt3de.textual.debugged_view import DebuggedView
 from tt3de.textual_standalone import TT3DViewStandAlone
 
 from tt3de.tt_3dnodes import TT3DNode
+
+DEMO_TAGS = ("basics",)
 
 
 class GLMTester(TT3DViewStandAlone):

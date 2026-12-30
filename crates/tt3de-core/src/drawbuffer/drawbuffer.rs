@@ -1,5 +1,3 @@
-use std::borrow::BorrowMut;
-
 use nalgebra_glm::clamp_vec;
 use nalgebra_glm::floor;
 use nalgebra_glm::max;
@@ -13,8 +11,12 @@ use nalgebra_glm::Vec4;
 
 use super::super::texturebuffer::texture_buffer::TextureBuffer;
 use super::blend::{blend_front, BlendMode, GlyphPolicy};
+use super::glyphset::{find_glyph_index, SPACE};
+use super::previous_frame::bind_previous_frame;
 use crate::material::MaterialBuffer;
-use crate::material::{apply_material, bump_material_apply_generation_for_pass};
+use crate::material::{
+    apply_material, bump_material_apply_generation_for_pass, set_material_pass_resolution,
+};
 use crate::primitivbuffer::primitivbuffer::PrimitiveBuffer;
 use crate::texturebuffer::RGBA;
 use crate::vertexbuffer::uv_buffer::UVBuffer;
@@ -64,6 +66,7 @@ pub fn triangle_front_facing_submission_order_xy(
 /// - `node_id`: An identifier for the node, possibly in a scene graph or spatial partitioning structure.
 /// - `geometry_id`: An identifier for the geometry, which could refer to a specific geometric object or model.
 /// - `frag_pos`: Cell-center position in normalized device coordinates [-1, 1] (see [`DrawBuffer::cell_center_to_ndc`]).
+/// - `frag_coord`: Cell of the pixel as `(column, row)`, row 0 at the top (TTSL ``tt_FragCoord``).
 /// - `view_pos`: Interpolated fragment position in **view (eye) space** (Cartesian `vec3`); see TTSL ``tt_ViewPos``.
 /// - `front_facing`: Per-cell flag from rasterization; triangles use winding in projected screen space
 ///   (see [`triangle_front_facing_submission_order`]). Non-triangle paths use an engine-defined
@@ -77,6 +80,7 @@ pub struct PixInfo<InfoAccuracy: nalgebra_glm::Number> {
     pub uv: TVec2<InfoAccuracy>,
     pub uv_1: TVec2<InfoAccuracy>,
     pub frag_pos: Vec2,
+    pub frag_coord: Vec2,
     pub normal: Vec3,
     pub view_pos: Vec3,
     pub front_facing: bool,
@@ -100,6 +104,7 @@ impl<T: nalgebra_glm::Number> PixInfo<T> {
             uv: TVec2::zeros(),
             uv_1: TVec2::zeros(),
             frag_pos: Vec2::zeros(),
+            frag_coord: Vec2::zeros(),
             normal: Vec3::new(0.0, 0.0, 1.0),
             view_pos: Vec3::zeros(),
             front_facing: true,
@@ -232,6 +237,8 @@ mod test_frag_pos_ndc {
         );
         let p = db.get_pix_buffer_content_at_row_col(1, 2, 0);
         let expected = db.cell_center_to_ndc(2, 1);
+        // tt_FragCoord: (column, row)
+        assert_eq!(p.frag_coord, vec2(2.0, 1.0));
         assert!((p.frag_pos.x - expected.x).abs() < 1e-4);
         assert!((p.frag_pos.y - expected.y).abs() < 1e-4);
     }
@@ -438,6 +445,13 @@ pub const CANVAS_CELL_INIT: CanvasCell = CanvasCell {
 pub struct DrawBuffer<const DEPTH_LAYER_COUNT: usize, DepthBufferAccuracy: Number> {
     pub depthbuffer: Box<[DepthBufferCell<DepthBufferAccuracy, DEPTH_LAYER_COUNT>]>,
     pub canvas: Box<[CanvasCell]>,
+    /// Canvas of the previous frame, for the TTSL ``tt_previous*`` functions; see
+    /// [`DrawBuffer::clear_canvas`]. `None` when there is none, or when no shader reads it.
+    previous_canvas: Option<Box<[CanvasCell]>>,
+    /// A material of the last pass reads the previous frame.
+    keep_previous: bool,
+    /// A material pass ran since the last [`DrawBuffer::clear_canvas`].
+    shaded: bool,
     pub pixbuffer: Box<[PixInfo<f32>]>,
     pub row_count: usize,
     pub col_count: usize,
@@ -492,6 +506,9 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         DrawBuffer {
             depthbuffer,
             canvas,
+            previous_canvas: None,
+            keep_previous: false,
+            shaded: false,
             pixbuffer,
             col_count,
             row_count,
@@ -515,6 +532,51 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
             depth_cell.clear(value, idx * L);
         }
     }
+    /// Start a new frame: empty the canvas.
+    ///
+    /// When a shader of the finished frame reads the previous one, the finished canvas is
+    /// kept as the new previous frame. The two buffers are swapped, so nothing is copied.
+    /// Clearing again before the next material pass keeps the same previous frame.
+    pub fn clear_canvas(&mut self) {
+        if self.shaded {
+            self.shaded = false;
+            if self.keep_previous {
+                let len = self.canvas.len();
+                let mut finished = self
+                    .previous_canvas
+                    .take()
+                    .unwrap_or_else(|| vec![CANVAS_CELL_INIT; len].into_boxed_slice());
+                std::mem::swap(&mut finished, &mut self.canvas);
+                self.previous_canvas = Some(finished);
+            } else {
+                self.previous_canvas = None;
+            }
+        }
+        self.canvas.fill(CANVAS_CELL_INIT);
+    }
+
+    /// Canvas of the previous frame, row by row, or `None` (see [`Self::clear_canvas`]).
+    pub fn previous_canvas(&self) -> Option<&[CanvasCell]> {
+        self.previous_canvas.as_deref()
+    }
+
+    /// Takes the previous frame out of the buffer, so that it can be read while the buffer
+    /// is written. Give it back with [`Self::restore_previous_canvas`].
+    pub fn take_previous_canvas(&mut self) -> Option<Box<[CanvasCell]>> {
+        self.previous_canvas.take()
+    }
+
+    /// Puts back what [`Self::take_previous_canvas`] returned.
+    pub fn restore_previous_canvas(&mut self, previous: Option<Box<[CanvasCell]>>) {
+        self.previous_canvas = previous;
+    }
+
+    /// Record that a material pass writes the canvas, and if the next frame needs it.
+    fn begin_material_pass(&mut self, materials: &MaterialBuffer) {
+        self.shaded = true;
+        self.keep_previous = materials.reads_previous_frame();
+    }
+
     pub fn clear_pixinfo(&mut self) {
         for pixinfo in self.pixbuffer.iter_mut() {
             pixinfo.clear();
@@ -538,8 +600,26 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         sumoftwovec.component_mul_assign(&self.half_size);
         sumoftwovec
     }
-    /// Converts a normalized device coordinate (NDC) to a screen coordinate. (col, row)
-    /// This does apply clamping to the screen boundaries.
+    /// Converts a normalized device coordinate (NDC) to the edge of a cell: the corner of
+    /// a filled shape (triangle, rectangle), rounded to the cell grid.
+    ///
+    /// A shape that reaches the right or bottom border of the view has its corner *after*
+    /// the last cell (`col_count` / `row_count`), so the rasterizer, which fills the cells
+    /// whose center is inside the shape, fills that cell.
+    /// [`Self::ndc_to_screen_floating_with_clamp`] is for cell indices and stops one before.
+    ///
+    /// The result is **not** clamped to the view: moving a corner without its UV would shift
+    /// the texture. The rasterizer skips the cells outside of the view.
+    ///
+    /// Halves round up on both sides of zero, so a shape keeps its size in cells when it
+    /// moves across the left or top border (`f32::round` would go away from zero).
+    pub fn ndc_to_screen_edge(&self, v: &Vec2) -> Vec2 {
+        self.ndc_to_screen_floating(v).map(|e| (e + 0.5).floor())
+    }
+
+    /// Converts a normalized device coordinate (NDC) to the index of a cell (col, row),
+    /// for points and line ends.
+    /// This does apply clamping to the screen boundaries: the last cell is `count - 1`.
     pub fn ndc_to_screen_floating_with_clamp(&self, v: &Vec2) -> Vec2 {
         let as_screen = self.ndc_to_screen_floating(v);
 
@@ -607,6 +687,58 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         stuff.glyph = glyph;
     }
 
+    /// Writes `text` on the canvas, left to right from the cell (`row`, `col`); row 0 is
+    /// the top row. `'\n'` goes to the next row, back at column `col`.
+    ///
+    /// Cells outside of the canvas are skipped. `back: None` keeps the back color of each
+    /// cell. With `skip_spaces`, a space leaves its cell untouched.
+    ///
+    /// Returns the number of cells written, or the first character that is not in the
+    /// glyph table; in that case nothing is written.
+    pub fn draw_text(
+        &mut self,
+        row: i64,
+        col: i64,
+        text: &str,
+        front: Color,
+        back: Option<Color>,
+        skip_spaces: bool,
+    ) -> Result<usize, char> {
+        // every character is looked up before the first write; `None` is a line break
+        let glyphs = text
+            .chars()
+            .map(|ch| match ch {
+                '\n' => Ok(None),
+                _ => find_glyph_index(ch).map(Some).ok_or(ch),
+            })
+            .collect::<Result<Vec<Option<u8>>, char>>()?;
+
+        let rows = 0..self.row_count as i64;
+        let cols = 0..self.col_count as i64;
+        let (mut r, mut c) = (row, col);
+        let mut written = 0;
+        for glyph in glyphs {
+            let Some(glyph) = glyph else {
+                r = r.saturating_add(1);
+                c = col;
+                continue;
+            };
+            let skipped = skip_spaces && glyph == SPACE;
+            if !skipped && rows.contains(&r) && cols.contains(&c) {
+                let idx = r as usize * self.col_count + c as usize;
+                let cell = &mut self.canvas[idx];
+                cell.front_color = front;
+                if let Some(back) = back {
+                    cell.back_color = back;
+                }
+                cell.glyph = glyph;
+                written += 1;
+            }
+            c = c.saturating_add(1);
+        }
+        Ok(written)
+    }
+
     /// The set_depth_content function is responsible for setting a new depth value into a
     /// layered depth buffer while ensuring that the existing values are correctly shifted to
     /// maintain the order.
@@ -628,78 +760,94 @@ impl<const L: usize, DEPTHACC: Number> DrawBuffer<L, DEPTHACC> {
         line_coord: f32,
         point_coord: Vec2,
     ) {
-        let frag_pos_ndc = self.cell_center_to_ndc(col, row);
+        self.set_depth_content_if(
+            row,
+            col,
+            depth,
+            normal,
+            view_pos,
+            uv,
+            uv_1,
+            node_id,
+            geom_id,
+            material_id,
+            primitive_id,
+            front_facing,
+            line_coord,
+            point_coord,
+            |_, _, _| true,
+        );
+    }
+
+    /// [`Self::set_depth_content`] for a fragment that may be empty, like the texel of a
+    /// sprite outside of its drawing.
+    ///
+    /// `keep` is called only when the fragment passes the depth test, with what a material
+    /// gets to shade it: its pixel information, the depth cell as it would be with the
+    /// fragment in it, and the layer the fragment would take. When it returns `false`
+    /// nothing is written, so what is behind the fragment stays visible.
+    ///
+    /// Returns `true` when the fragment is written.
+    pub fn set_depth_content_if(
+        &mut self,
+        row: usize,
+        col: usize,
+        depth: DEPTHACC,
+        normal: Vec3,
+        view_pos: Vec3,
+        uv: Vec2,
+        uv_1: Vec2,
+        node_id: usize,
+        geom_id: usize,
+        material_id: usize,
+        primitive_id: usize,
+        front_facing: bool,
+        line_coord: f32,
+        point_coord: Vec2,
+        keep: impl FnOnce(&PixInfo<f32>, &DepthBufferCell<DEPTHACC, L>, usize) -> bool,
+    ) -> bool {
         let the_point = row * self.col_count + col;
-        let mut the_layer = 0; // starting at layer 0
+        let the_cell = &self.depthbuffer[the_point];
+        // The fragment takes the first layer it is closer than. Further than every layer,
+        // it is hidden.
+        let Some(the_layer) = (0..L).find(|&layer| depth < the_cell.depth[layer]) else {
+            return false;
+        };
 
-        let the_cell = &mut self.depthbuffer[the_point];
-        while the_layer < L {
-            let _pix_info_at_layer = self.pixbuffer[the_cell.pixinfo[the_layer]];
-
-            let depth_at_layer = the_cell.depth[the_layer];
-
-            if depth < depth_at_layer {
-                // we are closer to this level of depth. So we can locate the new
-                // value here.
-                // the existing value need to be pushed "down the layers";
-                // Like, if we currently set layer 1;
-                // then the new value of the layer 2 is the previous layer1 ; the new of 3 is 2 etc.. :
-                // like a shifting operation of +1 index.
-                // the last element will be "droped" ; so we keep the pixel idx of the last layer before doing anything
-                if the_layer <= L {
-                    let last_pix_index = the_cell.pixinfo[L - 1];
-                    for moving_layer_idx in (the_layer + 1..L).rev() {
-                        the_cell.pixinfo[moving_layer_idx] = the_cell.pixinfo[moving_layer_idx - 1];
-                        the_cell.depth[moving_layer_idx] = the_cell.depth[moving_layer_idx - 1];
-                    }
-
-                    // now I grab the pix idx for me :)
-                    the_cell.pixinfo[the_layer] = last_pix_index;
-
-                    // and now I can set the content at the right location
-                    let pix_info_dest = &mut (self.pixbuffer[last_pix_index]);
-                    the_cell.depth[the_layer] = depth; // Set the depth
-                    pix_info_dest.normal = normal;
-                    pix_info_dest.view_pos = view_pos;
-                    pix_info_dest.front_facing = front_facing;
-                    pix_info_dest.line_coord = line_coord;
-                    pix_info_dest.point_coord = point_coord;
-                    pix_info_dest.primitive_id = primitive_id;
-                    pix_info_dest.geometry_id = geom_id;
-                    pix_info_dest.node_id = node_id;
-                    pix_info_dest.material_id = material_id;
-
-                    // Store the vectors
-                    pix_info_dest.uv = uv;
-                    pix_info_dest.uv_1 = uv_1;
-                    pix_info_dest.frag_pos = frag_pos_ndc;
-
-                    return;
-                } else {
-                    // we are at the last layer. There is no way to push down anything; we just will replace.
-                    the_cell.depth[the_layer] = depth; // Set the depth
-                    let pix_info_dest = (self.pixbuffer[the_cell.pixinfo[the_layer]]).borrow_mut();
-                    pix_info_dest.normal = normal;
-                    pix_info_dest.view_pos = view_pos;
-                    pix_info_dest.front_facing = front_facing;
-                    pix_info_dest.line_coord = line_coord;
-                    pix_info_dest.point_coord = point_coord;
-                    pix_info_dest.primitive_id = primitive_id;
-                    pix_info_dest.geometry_id = geom_id;
-                    pix_info_dest.node_id = node_id;
-                    pix_info_dest.material_id = material_id;
-
-                    // Store the vectors
-                    pix_info_dest.uv = uv;
-                    pix_info_dest.uv_1 = uv_1;
-                    pix_info_dest.frag_pos = frag_pos_ndc;
-
-                    return;
-                }
-            } else {
-                the_layer += 1;
-            }
+        let pixinfo = PixInfo {
+            uv,
+            uv_1,
+            frag_pos: self.cell_center_to_ndc(col, row),
+            frag_coord: vec2(col as f32, row as f32),
+            normal,
+            view_pos,
+            front_facing,
+            line_coord,
+            point_coord,
+            material_id,
+            primitive_id,
+            node_id,
+            geometry_id: geom_id,
+        };
+        let mut cell_with_fragment = *the_cell;
+        cell_with_fragment.depth[the_layer] = depth;
+        if !keep(&pixinfo, &cell_with_fragment, the_layer) {
+            return false;
         }
+
+        // The layers behind move one step back, like a shift of +1 index. The last one is
+        // dropped: its pixel information slot is the one the new fragment takes. The depth
+        // cell stores indices in `pixbuffer`, so only indices move.
+        let the_cell = &mut self.depthbuffer[the_point];
+        let free_pix_index = the_cell.pixinfo[L - 1];
+        for moving_layer_idx in (the_layer + 1..L).rev() {
+            the_cell.pixinfo[moving_layer_idx] = the_cell.pixinfo[moving_layer_idx - 1];
+            the_cell.depth[moving_layer_idx] = the_cell.depth[moving_layer_idx - 1];
+        }
+        the_cell.pixinfo[the_layer] = free_pix_index;
+        the_cell.depth[the_layer] = depth;
+        self.pixbuffer[free_pix_index] = pixinfo;
+        true
     }
 }
 
@@ -712,6 +860,13 @@ pub fn apply_material_on<const TEXTURESIZE: usize, const DEPTHLAYER: usize>(
     primitive_buffer: &PrimitiveBuffer,
 ) {
     bump_material_apply_generation_for_pass();
+    set_material_pass_resolution(draw_buffer.col_count, draw_buffer.row_count);
+    draw_buffer.begin_material_pass(material_buffer);
+    let _previous = bind_previous_frame(
+        draw_buffer.previous_canvas.as_deref(),
+        draw_buffer.col_count,
+        draw_buffer.row_count,
+    );
     for (depth_cell, canvascell) in draw_buffer
         .depthbuffer
         .iter()
@@ -746,6 +901,7 @@ pub fn apply_material_on_parallel<const TEXTURESIZE: usize, const DEPTHLAYER: us
     primitive_buffer: &PrimitiveBuffer,
 ) {
     bump_material_apply_generation_for_pass();
+    draw_buffer.begin_material_pass(material_buffer);
     pool.install(|| {
         let row_count = draw_buffer.row_count;
         let col_count = draw_buffer.col_count;
@@ -761,11 +917,15 @@ pub fn apply_material_on_parallel<const TEXTURESIZE: usize, const DEPTHLAYER: us
         let pixbuffer = &draw_buffer.pixbuffer;
         let depth_sl = draw_buffer.depthbuffer.as_ref();
         let canvas_sl = draw_buffer.canvas.as_mut();
+        let previous = draw_buffer.previous_canvas.as_deref();
 
         depth_sl
             .par_chunks(chunk_size)
             .zip(canvas_sl.par_chunks_mut(chunk_size))
             .for_each(|(depth_chunk, canvas_chunk)| {
+                // per thread: each worker shades with its own register scratch
+                set_material_pass_resolution(col_count, row_count);
+                let _previous = bind_previous_frame(previous, col_count, row_count);
                 for (depth_cell, canvas_cell) in depth_chunk.iter().zip(canvas_chunk.iter_mut()) {
                     for depth_layer in (0..DEPTHLAYER).rev() {
                         let pixinfo = pixbuffer[depth_cell.pixinfo[depth_layer]];
@@ -827,6 +987,13 @@ pub fn apply_material_transparent_on<const TEXTURESIZE: usize, const DEPTHLAYER:
     primitive_buffer: &PrimitiveBuffer,
 ) {
     bump_material_apply_generation_for_pass();
+    set_material_pass_resolution(opaque_buffer.col_count, opaque_buffer.row_count);
+    opaque_buffer.begin_material_pass(material_buffer);
+    let _previous = bind_previous_frame(
+        opaque_buffer.previous_canvas.as_deref(),
+        opaque_buffer.col_count,
+        opaque_buffer.row_count,
+    );
     for idx in 0..transparent_buffer.depthbuffer.len() {
         let trans_cell = transparent_buffer.depthbuffer[idx];
         let opaque_depth = opaque_buffer.depthbuffer[idx].depth[0];
@@ -857,6 +1024,204 @@ pub fn apply_material_transparent_on<const TEXTURESIZE: usize, const DEPTHLAYER:
                 mat.blend_mode(),
                 mat.glyph_policy(),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_set_depth_content_if {
+    use super::*;
+
+    fn write(
+        buffer: &mut DrawBuffer<2, f32>,
+        depth: f32,
+        material_id: usize,
+        keep: impl FnOnce(&PixInfo<f32>, &DepthBufferCell<f32, 2>, usize) -> bool,
+    ) -> bool {
+        buffer.set_depth_content_if(
+            1,
+            2,
+            depth,
+            Vec3::zeros(),
+            Vec3::zeros(),
+            vec2(0.25, 0.75),
+            Vec2::zeros(),
+            0,
+            0,
+            material_id,
+            0,
+            true,
+            0.0,
+            Vec2::zeros(),
+            keep,
+        )
+    }
+
+    #[test]
+    fn a_refused_fragment_leaves_the_cell_as_it_was() {
+        let mut buffer = DrawBuffer::<2, f32>::new(4, 4, 10.0, false, false);
+        assert!(write(&mut buffer, 0.5, 7, |_, _, _| true));
+        let before = buffer.get_depth_buffer_cell(1, 2);
+
+        assert!(!write(&mut buffer, 0.2, 9, |_, _, _| false));
+        let after = buffer.get_depth_buffer_cell(1, 2);
+        assert_eq!(after.depth, before.depth);
+        assert_eq!(after.pixinfo, before.pixinfo);
+        let pixinfo = buffer.get_pix_buffer_content_at_row_col(1, 2, 0);
+        assert_eq!(pixinfo.material_id, 7);
+    }
+
+    #[test]
+    fn the_test_sees_the_fragment_in_the_layer_it_would_take() {
+        let mut buffer = DrawBuffer::<2, f32>::new(4, 4, 10.0, false, false);
+        assert!(write(&mut buffer, 0.5, 7, |_, _, _| true));
+
+        // behind the first fragment: second layer
+        let kept = write(&mut buffer, 0.8, 9, |pixinfo, cell, layer| {
+            assert_eq!(layer, 1);
+            assert_eq!(cell.depth, [0.5, 0.8]);
+            assert_eq!(pixinfo.material_id, 9);
+            assert_eq!(pixinfo.uv, vec2(0.25, 0.75));
+            assert_eq!(pixinfo.frag_coord, vec2(2.0, 1.0));
+            true
+        });
+        assert!(kept);
+        assert_eq!(buffer.get_depth_buffer_cell(1, 2).depth, [0.5, 0.8]);
+        let pixinfo = buffer.get_pix_buffer_content_at_row_col(1, 2, 1);
+        assert_eq!(pixinfo.material_id, 9);
+    }
+
+    #[test]
+    fn a_hidden_fragment_is_not_tested() {
+        let mut buffer = DrawBuffer::<2, f32>::new(4, 4, 10.0, false, false);
+        let kept = write(&mut buffer, 10.0, 7, |_, _, _| {
+            panic!("further than every layer")
+        });
+        assert!(!kept);
+    }
+}
+
+#[cfg(test)]
+mod test_previous_canvas {
+    use super::*;
+    use crate::material::materials::Material;
+    use crate::material::shader_material::ShaderMaterial;
+
+    /// A shader that returns the front, back and glyph the same cell had.
+    const KEEP_CELL: &str = r#"{
+        "version": 1,
+        "entry": 0,
+        "inputs": [{"name": "tt_FragCoord", "ty": "V2", "temp": 1, "reg": 1}],
+        "temps": {"1": "V2", "2": "V4", "3": "V4", "4": "I32"},
+        "consts": [],
+        "blocks": [{
+            "id": 0,
+            "name": "entry",
+            "instrs": [
+                {"op": "tt_previousFrontAt", "ty": "V4", "dst": 2, "src": [1]},
+                {"op": "tt_previousBackAt", "ty": "V4", "dst": 3, "src": [1]},
+                {"op": "tt_previousGlyphAt", "ty": "I32", "dst": 4, "src": [1]},
+                {"op": "ret", "src": [2, 3, 4]}
+            ]
+        }]
+    }"#;
+
+    fn materials(reads_previous: bool) -> MaterialBuffer {
+        let mut materials = MaterialBuffer::new(2);
+        materials.add_static(RGBA::new(1, 2, 3, 255), RGBA::new(4, 5, 6, 255), 7);
+        if reads_previous {
+            let shader = ShaderMaterial::from_ssa_json(KEEP_CELL).expect("shader compiles");
+            materials.add_material(Material::Shader(shader));
+        }
+        materials
+    }
+
+    fn drawn_buffer() -> DrawBuffer<1, f32> {
+        let mut db = DrawBuffer::<1, f32>::new(2, 3, 10.0, false, false);
+        db.set_canvas_content(
+            1,
+            2,
+            Color::new(10, 20, 30, 255),
+            Color::new(40, 50, 60, 70),
+            42,
+        );
+        db
+    }
+
+    #[test]
+    fn the_finished_canvas_becomes_the_previous_one() {
+        let mut db = drawn_buffer();
+        db.begin_material_pass(&materials(true));
+        assert!(db.previous_canvas().is_none(), "first frame");
+
+        db.clear_canvas();
+        assert_eq!(db.get_canvas_cell(1, 2).glyph, 0);
+        let kept = db.previous_canvas().expect("kept")[5];
+        assert_eq!(kept.front_color, Color::new(10, 20, 30, 255));
+        assert_eq!(kept.back_color, Color::new(40, 50, 60, 70));
+        assert_eq!(kept.glyph, 42);
+
+        // no pass since: clearing again does not lose it
+        db.clear_canvas();
+        assert_eq!(db.previous_canvas().expect("kept")[5].glyph, 42);
+    }
+
+    #[test]
+    fn nothing_is_kept_when_no_shader_reads_it() {
+        let mut db = drawn_buffer();
+        db.begin_material_pass(&materials(false));
+        db.clear_canvas();
+        assert!(db.previous_canvas().is_none());
+    }
+
+    #[test]
+    fn a_pass_reads_the_previous_canvas_on_every_thread() {
+        let mut materials = materials(true);
+        materials.mats.swap(0, 1); // material 0 is the one of the untouched pixels
+        let textures: TextureBuffer<16> = TextureBuffer::new(1);
+        let uvs: UVBuffer<f32> = UVBuffer::new(4);
+        let primitives = PrimitiveBuffer::new(4);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .expect("pool");
+
+        for parallel in [false, true] {
+            let mut db = drawn_buffer();
+            db.begin_material_pass(&materials);
+            // set tt_FragCoord on every cell
+            for row in 0..2 {
+                for col in 0..3 {
+                    db.set_depth_content(
+                        row,
+                        col,
+                        0.5,
+                        Vec3::zeros(),
+                        Vec3::zeros(),
+                        Vec2::zeros(),
+                        Vec2::zeros(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        true,
+                        0.0,
+                        Vec2::zeros(),
+                    );
+                }
+            }
+            db.clear_canvas();
+            if parallel {
+                apply_material_on_parallel(
+                    &pool, &mut db, &materials, &textures, &uvs, &primitives,
+                );
+            } else {
+                apply_material_on(&mut db, &materials, &textures, &uvs, &primitives);
+            }
+            let cell = db.get_canvas_cell(1, 2);
+            assert_eq!(cell.front_color, Color::new(10, 20, 30, 255));
+            assert_eq!(cell.back_color, Color::new(40, 50, 60, 70));
+            assert_eq!(cell.glyph, 42, "parallel: {parallel}");
         }
     }
 }
@@ -910,5 +1275,145 @@ mod test_transparent_composite {
         assert_eq!(dst.front_color, Color::new(0, 255, 0, 255));
         assert_eq!(dst.back_color, Color::new(0, 0, 0, 255));
         assert_eq!(dst.glyph, 219);
+    }
+}
+
+#[cfg(test)]
+mod test_ndc_to_screen_edge {
+    use nalgebra_glm::vec2;
+
+    use super::DrawBuffer;
+
+    #[test]
+    fn edges_reach_one_past_the_last_cell_and_cell_indices_do_not() {
+        let buffer = DrawBuffer::<2, f32>::new(8, 10, 10.0, false, true);
+        let low = buffer.ndc_to_screen_edge(&vec2(-1.0, -1.0));
+        let high = buffer.ndc_to_screen_edge(&vec2(1.0, 1.0));
+        // whatever the direction of the axes, the two corners span the whole grid
+        assert_eq!(low.x.min(high.x), 0.0);
+        assert_eq!(low.x.max(high.x), 10.0);
+        assert_eq!(low.y.min(high.y), 0.0);
+        assert_eq!(low.y.max(high.y), 8.0);
+
+        // corners outside of the view stay where they are
+        let far = buffer.ndc_to_screen_edge(&vec2(3.0, 3.0));
+        assert_eq!((far.x, far.y), (20.0, -8.0));
+
+        let low = buffer.ndc_to_screen_floating_with_clamp(&vec2(-1.0, -1.0));
+        let high = buffer.ndc_to_screen_floating_with_clamp(&vec2(1.0, 1.0));
+        assert_eq!(low.x.max(high.x), 9.0);
+        assert_eq!(low.y.max(high.y), 7.0);
+    }
+
+    #[test]
+    fn halves_round_the_same_way_on_both_sides_of_the_border() {
+        let buffer = DrawBuffer::<2, f32>::new(8, 8, 10.0, false, false);
+        // 8 cells: screen = (ndc + 1) * 4, exact in f32
+        let edge = |screen: f32| buffer.ndc_to_screen_edge(&vec2(screen / 4.0 - 1.0, 0.0)).x;
+        assert_eq!(edge(-2.5), -2.0);
+        assert_eq!(edge(-0.5), 0.0);
+        assert_eq!(edge(2.5), 3.0);
+    }
+}
+
+#[cfg(test)]
+mod test_draw_text {
+    use super::*;
+
+    const FRONT: Color = Color {
+        r: 200,
+        g: 100,
+        b: 50,
+        a: 255,
+    };
+    const BACK: Color = Color {
+        r: 1,
+        g: 2,
+        b: 3,
+        a: 255,
+    };
+    const OLD: Color = Color {
+        r: 9,
+        g: 8,
+        b: 7,
+        a: 255,
+    };
+
+    /// 3 rows of 5 cells, all `'.'` in the `OLD` color.
+    fn buffer() -> DrawBuffer<1, f32> {
+        let mut buffer = DrawBuffer::new(3, 5, 10.0, false, true);
+        let dot = find_glyph_index('.').unwrap();
+        buffer.canvas.fill(CanvasCell::new(OLD, OLD, dot));
+        buffer
+    }
+
+    fn rows(buffer: &DrawBuffer<1, f32>) -> Vec<String> {
+        buffer
+            .canvas
+            .chunks(buffer.col_count)
+            .map(|row| {
+                row.iter()
+                    .map(|cell| crate::drawbuffer::glyphset::GLYPH_STATIC_STR[cell.glyph as usize])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writes_from_the_start_cell_and_keeps_the_back_color() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(1, 2, "ab", FRONT, None, false), Ok(2));
+        assert_eq!(rows(&buffer), [".....", "..ab.", "....."]);
+        let cell = buffer.get_canvas_cell(1, 2);
+        assert_eq!(cell.front_color, FRONT);
+        assert_eq!(cell.back_color, OLD);
+        assert_eq!(buffer.get_canvas_cell(1, 1).front_color, OLD);
+    }
+
+    #[test]
+    fn sets_the_back_color_when_given() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 0, "a", FRONT, Some(BACK), false), Ok(1));
+        assert_eq!(buffer.get_canvas_cell(0, 0).back_color, BACK);
+        assert_eq!(buffer.get_canvas_cell(0, 1).back_color, OLD);
+    }
+
+    #[test]
+    fn clips_on_the_four_sides() {
+        let mut buffer = buffer();
+        // left and right: no wrap to the neighbour rows
+        assert_eq!(buffer.draw_text(1, -1, "abcdefgh", FRONT, None, false), Ok(5));
+        // top and bottom
+        assert_eq!(buffer.draw_text(-1, 0, "x\ny", FRONT, None, false), Ok(1));
+        assert_eq!(buffer.draw_text(2, 0, "z\nw", FRONT, None, false), Ok(1));
+        assert_eq!(rows(&buffer), ["y....", "bcdef", "z...."]);
+        // far away
+        for far in [i64::MIN, i64::MAX] {
+            assert_eq!(buffer.draw_text(far, far, "a\nb", FRONT, None, false), Ok(0));
+        }
+    }
+
+    #[test]
+    fn a_line_break_returns_to_the_start_column() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 1, "ab\n\nc", FRONT, None, false), Ok(3));
+        assert_eq!(rows(&buffer), [".ab..", ".....", ".c..."]);
+    }
+
+    #[test]
+    fn spaces_are_written_or_skipped() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 0, "a b", FRONT, None, false), Ok(3));
+        assert_eq!(buffer.draw_text(1, 0, "a b", FRONT, Some(BACK), true), Ok(2));
+        assert_eq!(rows(&buffer), ["a b..", "a.b..", "....."]);
+        assert_eq!(buffer.get_canvas_cell(1, 1).front_color, OLD);
+        assert_eq!(buffer.get_canvas_cell(1, 1).back_color, OLD);
+    }
+
+    #[test]
+    fn an_unknown_character_writes_nothing() {
+        let mut buffer = buffer();
+        assert_eq!(buffer.draw_text(0, 0, "abé", FRONT, None, false), Err('é'));
+        assert_eq!(rows(&buffer), [".....", ".....", "....."]);
     }
 }

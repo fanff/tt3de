@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+"""Standalone: three points, the smallest possible view."""
 
 from textual.widgets import (
     Header,
@@ -8,6 +9,8 @@ from tt3de.asset_fastloader import MaterialPerfab
 from tt3de.points import Point3D
 from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt_2dnodes import TT2DNode, TT2DPoints
+
+DEMO_TAGS = ("basics",)
 
 
 class DemoContent(TT3DViewStandAlone):

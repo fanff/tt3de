@@ -1,5 +1,5 @@
 from ast import List
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 from pyglm import glm
 
 from tt3de.tt3de.materials import (
@@ -19,35 +19,65 @@ def get_glyph_set() -> str:
 
 def find_glyph_indices_py(input: str) -> int:
     """
-    Finds the glyph index for the given character.
+    Index of a character in the glyph table (see ``get_glyph_set``).
 
     Args:
-        input (str): A single character for which to find the glyph index.
+        input (str): A single character.
 
     Returns:
-        int: The glyph index.
+        int: The glyph index, from 0 to 255.
+
+    Raises:
+        ValueError: The glyph table does not have this character.
+    """
+    ...
+
+def glyph_indices(text: str) -> list[int]:
+    """
+    Indices in the glyph table of every character of ``text``, in order.
+
+    Args:
+        text (str): Any number of characters, for example a ramp ``" .:-=+*#%@"``.
+
+    Returns:
+        list[int]: One index from 0 to 255 per character.
+
+    Raises:
+        ValueError: The glyph table does not have one of the characters.
     """
     ...
 
 class TextureBufferPy:
-    def __init__(self, max_size: int):
+    growable: bool
+
+    def __init__(self, max_size: int, growable: bool = True):
         """
         Initializes the texture buffer.
         Each Texture must be within self.max_texture_size size.
 
         Args:
-            max_size (int): The maximum number of textures that can be stored.
+            max_size (int): The number of textures the buffer has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``ValueError``.
         """
         self.max_texture_size = max_size
+        ...
+
+    def capacity(self) -> int:
+        """
+        Returns:
+            int: The number of textures that fit before the buffer grows or gets full.
+        """
         ...
 
     def add_texture(
         self,
         image_width: int,
         image_height: int,
-        chained_data: List[int],
-        repeat_width: bool,
-        repeat_height: bool,
+        chained_data: list[tuple[int, ...]] | bytes | bytearray,
+        repeat_width: bool = True,
+        repeat_height: bool = True,
+        filter_mode: str = "bilinear",
     ) -> int:
         """
         Adds a texture to the buffer.
@@ -55,12 +85,87 @@ class TextureBufferPy:
         Args:
             image_width (int): The width of the image.
             image_height (int): The height of the image.
-            chained_data (List[int]): The image data.
+            chained_data: The pixels, row by row: a list of ``(r, g, b)`` or
+                ``(r, g, b, a)`` tuples, or bytes with 4 bytes (RGBA) per pixel.
+            repeat_width (bool): Whether to repeat the texture horizontally.
+            repeat_height (bool): Whether to repeat the texture vertically.
+            filter_mode (str): ``"nearest"`` or ``"bilinear"``.
+
+        Returns:
+            int: The index of the texture.
+
+        Raises:
+            ValueError: The number of pixels is not ``image_width * image_height``, or
+                the buffer is full.
+        """
+        ...
+
+    def add_text_texture(
+        self,
+        lines: list[str],
+        color: tuple[int, int, int] = (255, 255, 255),
+        colors: list[tuple[int, int, int]] | None = None,
+        repeat_width: bool = False,
+        repeat_height: bool = False,
+    ) -> int:
+        """
+        Adds a texture holding text, one texel per character: alpha is the index of the
+        glyph, rgb is the color. It uses the nearest filter.
+
+        Args:
+            lines: The text. The first line is the first row of the texture (``v`` = 0).
+                Short lines are padded with spaces to the longest one.
+            color: The color of the text.
+            colors: One color per line, used in place of ``color``.
             repeat_width (bool): Whether to repeat the texture horizontally.
             repeat_height (bool): Whether to repeat the texture vertically.
 
         Returns:
             int: The index of the texture.
+
+        Raises:
+            ValueError: The glyph table does not have one of the characters, there is no
+                text, ``colors`` does not have one color per line, or the buffer is full.
+        """
+        ...
+
+    def update_texture(
+        self, idx: int, pixels: list[tuple[int, ...]] | bytes | bytearray
+    ) -> None:
+        """
+        Replaces the pixels of a texture. Its size, repeat and filter mode are kept.
+
+        Args:
+            idx (int): The index of the texture.
+            pixels: The pixels, in the format of ``add_texture``.
+
+        Raises:
+            ValueError: There is no texture at this index, it is an atlas or a noise
+                texture, or the number of pixels is not the one of the texture.
+        """
+        ...
+
+    def update_text_texture(
+        self,
+        idx: int,
+        lines: list[str],
+        color: tuple[int, int, int] = (255, 255, 255),
+        colors: list[tuple[int, int, int]] | None = None,
+    ) -> None:
+        """
+        Replaces the text of a texture. Its size is kept; what the text does not fill
+        becomes spaces.
+
+        Args:
+            idx (int): The index of the texture.
+            lines: The text, not larger than the texture.
+            color: The color of the text.
+            colors: One color per line, used in place of ``color``.
+
+        Raises:
+            ValueError: The text is larger than the texture, the glyph table does not have
+                one of the characters, or the texture is not a plain texture with the
+                nearest filter.
         """
         ...
 
@@ -81,6 +186,9 @@ class TextureBufferPy:
             pixels (List[int]): The pixel data.
             pix_size_width (int): The width of each pixel.
             pix_size_height (int): The height of each pixel.
+
+        Raises:
+            ValueError: The buffer is full.
         """
         ...
 
@@ -100,11 +208,22 @@ class TextureBufferPy:
         ...
 
 class MaterialBufferPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the material buffer.
         Args:
-            max_size (int): The maximum number of materials that can be stored.
+            max_size (int): The number of materials the buffer has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``ValueError``.
+        """
+        ...
+
+    def capacity(self) -> int:
+        """
+        Returns:
+            int: The number of materials that fit before the buffer grows or gets full.
         """
         ...
 
@@ -170,9 +289,101 @@ class MaterialBufferPy:
         """
         ...
 
+    def is_cutout(self, material_idx: int) -> bool:
+        """
+        ``True`` when the material is a cutout: the cells it leaves empty (alpha 0 for
+        the front and the back colors) are dropped by the rasterizer and hide nothing.
+        """
+        ...
+
+    def set_cutout(self, material_idx: int, cutout: bool) -> None:
+        """
+        Turns the cutout of a material on or off, from the next render.
+
+        Raises ``ValueError`` for a material that is not a shader or a base texture.
+        """
+        ...
+
+    def set_node_uniform(
+        self, material_idx: int, node_id: int, name: str, value: Any
+    ) -> None:
+        """
+        Gives a uniform of a shader material a value for one node only.
+
+        The cells drawn by the node ``node_id`` use it; the other nodes that share
+        the material keep the value of the material. ``value`` is as in
+        ``set_shader_uniform``. Nodes call this for you: see ``node.set_uniform``.
+
+        Raises ``KeyError`` for a name the shader does not declare, ``TypeError`` for a
+        value of the wrong type, ``ValueError`` when the material is not a shader.
+        """
+        ...
+
+    def get_node_uniform(self, material_idx: int, node_id: int, name: str) -> Any:
+        """The value ``set_node_uniform`` gave to this node, or ``None``."""
+        ...
+
+    def clear_node_uniforms(
+        self, material_idx: int, node_id: int, name: str | None = None
+    ) -> int:
+        """
+        Removes the value of ``name`` for this node, or all of them without ``name``.
+
+        Returns the number of values removed.
+        """
+        ...
+
+    def set_global_uniform(self, name: str, value: Any) -> int:
+        """
+        Gives ``value`` to the uniform ``name`` of every shader material that declares
+        it: the ones in the buffer and the ones added later.
+
+        Returns the number of shaders written now. Raises ``TypeError``, and writes
+        nothing, when a shader declares ``name`` with another type.
+        """
+        ...
+
+    def get_global_uniform(self, name: str) -> Any:
+        """The value given by ``set_global_uniform``; ``KeyError`` for an unknown name."""
+        ...
+
+    def global_uniforms(self) -> dict[str, Any]:
+        """The global uniforms: names and values."""
+        ...
+
+    def remove_global_uniform(self, name: str) -> bool:
+        """
+        Forgets a global uniform: the shaders added later do not get it.
+
+        Returns ``False`` for an unknown name.
+        """
+        ...
+
+    def set_clock(
+        self, time_seconds: float, delta_time_seconds: float, frame: int
+    ) -> None:
+        """
+        The clock of the frame for every shader material: ``tt_Time``, ``tt_DeltaTime``
+        and ``tt_Frame``, for the ones each shader declares.
+
+        A material that got one of them from ``set_shader_time``,
+        ``set_shader_delta_time`` or ``set_shader_frame`` keeps that one.
+        """
+        ...
+
+    def set_camera_clip(self, near: float, far: float) -> None:
+        """
+        The clip distances of the camera for every shader material: ``tt_Near`` and
+        ``tt_Far``. A material that got one from ``set_shader_near`` or
+        ``set_shader_far`` keeps it.
+        """
+        ...
+
     def set_shader_time(self, material_idx: int, time_seconds: float) -> None:
         """
         Updates a shader material `tt_Time` uniform in place.
+
+        After this call the material keeps its own time: ``set_clock`` leaves it alone.
 
         Args:
             material_idx (int): Index returned by `add_shader`.
@@ -230,12 +441,16 @@ class MaterialBufferPy:
         ...
 
 class GeometryBufferPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the geometry buffer.
 
         Args:
-            max_size (int): The maximum number of geometries that can be stored.
+            max_size (int): The number of geometries the buffer has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``RuntimeError``.
         """
         ...
 
@@ -420,14 +635,48 @@ class GeometryBufferPy:
         ...
 
 class VertexBufferPy:
-    def __init__(self, max_vertex_size=1024, max_uv_size=1024, max_vertex_2d_size=1024):
+    growable: bool
+
+    def __init__(
+        self,
+        max_vertex_size=1024,
+        max_uv_size=1024,
+        max_vertex_2d_size=1024,
+        growable: bool = True,
+    ):
         """
         Initializes the vertex buffer.
 
         Args:
-            max_vertex_size (int): The maximum number of 3D vertices that can be stored.
-            max_uv_size (int): The maximum number of UV sets that can be stored.
-            max_vertex_2d_size (int): The maximum number of 2D vertices that can be stored.
+            max_vertex_size (int): The number of 3D vertices there is room for at first.
+            max_uv_size (int): The number of UV triplets there is room for at first. A
+                triangle takes one triplet.
+            max_vertex_2d_size (int): The number of 2D vertices there is room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the ``add_*`` methods raise ``ValueError``.
+        """
+        ...
+
+    def get_uv_capacity(self) -> int:
+        """
+        Returns:
+            int: The number of UV triplets the buffer was created for, which is the
+                limit of a buffer that is not growable.
+        """
+        ...
+
+    def set_uvs(
+        self,
+        start: int,
+        uvs: list[
+            tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+        ],
+    ) -> None:
+        """
+        Replaces UV triplets that are already in the buffer, from index ``start``.
+
+        The new values are used from the next render. Raises ``ValueError`` when the
+        range is not inside the buffer.
         """
         ...
 
@@ -588,12 +837,16 @@ class VertexBufferPy:
         ...
 
 class TransformPackPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the transform pack.
 
         Args:
-            max_size (int): The maximum number of transforms that can be stored.
+            max_size (int): The number of transforms the pack has room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: ``add_node_transform`` raises ``RuntimeError``.
         """
         ...
 
@@ -630,6 +883,22 @@ class TransformPackPy:
             idx (int): The node index to set.
             value (glm.mat4): A 4x4 transform matrix (flat 16-length or 4x4 nested).
         """
+        ...
+
+    def set_node_billboard(self, idx: int, mode: str | None) -> None:
+        """
+        Makes the 3D geometry of a node turn to the camera at each render.
+
+        ``mode`` is ``"upright"`` (the node turns around its Y axis only),
+        ``"screen"`` (always parallel to the screen) or ``None`` (the node follows its
+        transform). The position and the scale of the transform are kept.
+
+        Raises ``ValueError`` for another mode, or a node that is not in the buffer.
+        """
+        ...
+
+    def get_node_billboard(self, idx: int) -> str | None:
+        """The billboard mode of a node: ``"upright"``, ``"screen"`` or ``None``."""
         ...
 
     def get_node_transform(self, idx: int) -> glm.mat4:
@@ -714,6 +983,9 @@ class DrawingBufferPy:
     def hard_clear(self, default_depth: float) -> None:
         """
         Clears the drawing buffer with a default depth value.
+
+        When a shader reads the previous frame (``tt_previousFront``, ...), the canvas
+        that was just rendered is kept for it.
 
         Args:
             default_depth (float): The default depth value to set.
@@ -809,13 +1081,63 @@ class DrawingBufferPy:
         """
         ...
 
+    def draw_text(
+        self,
+        row: int,
+        col: int,
+        text: str,
+        front: tuple[int, int, int] | tuple[int, int, int, int] = (255, 255, 255),
+        back: tuple[int, int, int] | tuple[int, int, int, int] | None = None,
+        skip_spaces: bool = False,
+    ) -> int:
+        """
+        Writes text on the canvas, over the picture. Call it after the render.
+
+        Args:
+            row (int): The row of the first character; 0 is the top row.
+            col (int): The column of the first character; 0 is the left column.
+            text (str): The text. ``"\\n"`` goes to the next row, back at ``col``.
+            front: The text color, from 0 to 255 per channel.
+            back: The back color; ``None`` keeps the one of each cell.
+            skip_spaces (bool): If true, a space leaves its cell untouched.
+
+        Returns:
+            int: The number of cells written. Cells outside of the canvas are skipped.
+
+        Raises:
+            ValueError: The glyph table does not have one of the characters (nothing is
+                written), or a color does not have 3 or 4 values.
+        """
+        ...
+
 class PrimitiveBufferPy:
-    def __init__(self, max_size=64):
+    growable: bool
+
+    def __init__(self, max_size=64, growable: bool = True):
         """
         Initializes the primitive buffer.
 
         Args:
-            max_size (int): The maximum number of primitives that can be stored.
+            max_size (int): The number of primitives, drawn in one frame, the buffer has
+                room for at first.
+            growable (bool): Take more room when full (the default). With False the
+                size is a hard limit: the primitives that do not fit are dropped and
+                counted, and ``build_primitives_py`` raises ``RuntimeError``.
+        """
+        ...
+
+    def capacity(self) -> int:
+        """
+        Returns:
+            int: The number of primitives that fit before the buffer grows or gets full.
+        """
+        ...
+
+    def dropped_count(self) -> int:
+        """
+        Returns:
+            int: The number of primitives refused since the last ``clear`` because the
+                buffer was full. Always 0 for a growable buffer.
         """
         ...
 
@@ -862,6 +1184,33 @@ def build_primitives_py(
 ) -> None:
     """
     Builds primitives from the geometry buffer into the primitive buffer.
+
+    Raises ``RuntimeError`` when the primitive buffer is not growable and some
+    primitives of the frame did not fit.
     """
     ...
 
+
+def raster_all_py(
+    pb: PrimitiveBufferPy,
+    vbuffpy: VertexBufferPy,
+    db: DrawingBufferPy,
+    pass_filter: str | None = None,
+    material_buffer: MaterialBufferPy | None = None,
+    texture_buffer: TextureBufferPy | None = None,
+    light_buffer: object | None = None,
+) -> None:
+    """
+    Rasterizes the primitives of a pass in the drawing buffer.
+
+    ``pass_filter`` is ``"opaque"`` (the default) or ``"transparent"``.
+
+    With ``material_buffer`` and ``texture_buffer``, the cutout materials are taken
+    into account: a cell such a material leaves empty is dropped, and what is behind
+    stays visible. Give ``light_buffer`` (a ``LightBufferPy``) too when the cutout
+    shaders read lights. Without the two buffers, every material is drawn as a full
+    shape.
+
+    Raises ``ValueError`` when only one of the two buffers is given.
+    """
+    ...

@@ -2,7 +2,7 @@ use std::ops::{AddAssign, Div, Mul, Sub};
 
 use nalgebra_glm::{vec3, RealNumber, TVec3, Vec2, Vec3, Vec4};
 
-use crate::raster;
+use crate::{growth::grown_capacity, raster};
 use raster::vertex::Vertex;
 
 use super::{PRect, PTriangle3D};
@@ -182,24 +182,64 @@ impl PrimitiveElements {
 }
 
 pub struct PrimitiveBuffer {
+    /// Number of primitives that fit; it changes when a growable buffer grows.
     pub max_size: usize,
     pub current_size: usize,
-    pub content: Box<[PrimitiveElements]>,
+    pub content: Vec<PrimitiveElements>,
+    /// Take more room when full.
+    growable: bool,
+    /// Primitives refused since the last [`Self::clear`], because the buffer was full.
+    dropped: usize,
 }
 
 impl PrimitiveBuffer {
+    /// A buffer with room for `max_size` primitives. It grows when it is full, unless
+    /// [`Self::set_growable`] says otherwise.
     pub fn new(max_size: usize) -> Self {
-        let init_array: Vec<PrimitiveElements> =
+        let content: Vec<PrimitiveElements> =
             vec![PrimitiveElements::Triangle3D(PTriangle3D::zero()); max_size];
-
-        let content = init_array.into_boxed_slice();
 
         let current_size = 0;
         PrimitiveBuffer {
             max_size,
             current_size,
             content,
+            growable: true,
+            dropped: 0,
         }
+    }
+
+    /// `false` keeps the capacity as it is: a full buffer then drops the primitives it
+    /// is given, and counts them in [`Self::dropped_count`].
+    pub fn set_growable(&mut self, growable: bool) {
+        self.growable = growable;
+    }
+
+    pub fn is_growable(&self) -> bool {
+        self.growable
+    }
+
+    /// Number of primitives a fixed buffer refused since the last [`Self::clear`].
+    pub fn dropped_count(&self) -> usize {
+        self.dropped
+    }
+
+    /// Makes room for one more primitive. `false`, with the primitive counted as
+    /// dropped, when the buffer is fixed and full.
+    fn make_room(&mut self) -> bool {
+        if self.current_size < self.max_size {
+            return true;
+        }
+        if !self.growable {
+            self.dropped += 1;
+            return false;
+        }
+        self.max_size = grown_capacity(self.max_size, self.current_size + 1);
+        self.content.resize(
+            self.max_size,
+            PrimitiveElements::Triangle3D(PTriangle3D::zero()),
+        );
+        true
     }
     pub fn add_rect(
         &mut self,
@@ -210,7 +250,7 @@ impl PrimitiveBuffer {
         bottom_right: Vertex,
         transparent: bool,
     ) -> usize {
-        if self.current_size == self.max_size {
+        if !self.make_room() {
             return self.current_size;
         }
 
@@ -239,7 +279,7 @@ impl PrimitiveBuffer {
         pc: Vertex,
         transparent: bool,
     ) -> usize {
-        if self.current_size == self.max_size {
+        if !self.make_room() {
             return self.current_size;
         }
 
@@ -270,7 +310,7 @@ impl PrimitiveBuffer {
         uv: usize,
         transparent: bool,
     ) -> usize {
-        if self.current_size == self.max_size {
+        if !self.make_room() {
             return self.current_size;
         }
         let pr = PrimitivReferences {
@@ -305,6 +345,9 @@ impl PrimitiveBuffer {
         uv_b: Vec2,
         transparent: bool,
     ) -> usize {
+        if !self.make_room() {
+            return self.current_size;
+        }
         let elem = PrimitiveElements::Line {
             fds: PrimitivReferences {
                 geometry_id,
@@ -329,5 +372,44 @@ impl PrimitiveBuffer {
 
     pub fn clear(&mut self) {
         self.current_size = 0;
+        self.dropped = 0;
+    }
+}
+
+#[cfg(test)]
+mod test_capacity {
+    use super::{PrimitiveBuffer, PrimitiveElements};
+
+    fn add(buffer: &mut PrimitiveBuffer) -> usize {
+        buffer.add_point(1, 2, 3, 4.0, 5.0, 0.5, 0, false)
+    }
+
+    #[test]
+    fn a_growable_buffer_takes_every_primitive() {
+        let mut buffer = PrimitiveBuffer::new(2);
+        for expected in 0..20 {
+            assert_eq!(add(&mut buffer), expected);
+        }
+        assert_eq!(buffer.current_size, 20);
+        assert_eq!(buffer.dropped_count(), 0);
+        assert!(buffer.max_size >= 20);
+        match buffer.content[0] {
+            PrimitiveElements::Point { fds, .. } => assert_eq!(fds.material_id, 3),
+            _ => panic!("the first primitive was lost when the buffer grew"),
+        }
+    }
+
+    #[test]
+    fn a_fixed_buffer_counts_what_it_drops() {
+        let mut buffer = PrimitiveBuffer::new(2);
+        buffer.set_growable(false);
+        for _ in 0..5 {
+            add(&mut buffer);
+        }
+        assert_eq!(buffer.current_size, 2);
+        assert_eq!(buffer.max_size, 2);
+        assert_eq!(buffer.dropped_count(), 3);
+        buffer.clear();
+        assert_eq!(buffer.dropped_count(), 0);
     }
 }

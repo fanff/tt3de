@@ -1,9 +1,11 @@
 name: Documentation Build
 
+# Off: the Gitea server has no runner yet, so automatic runs would stay queued.
+# To turn it back on, uncomment the triggers below.
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
+  # push:
+  #   branches: [master]
 
 permissions:
   contents: read

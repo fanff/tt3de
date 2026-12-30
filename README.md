@@ -40,9 +40,9 @@ It focuses on terminal-friendly rendering experiments while keeping the engine s
 
 To set up a development version of this engine:
 
-1. Clone this repository:
+1. Clone the repository from [Gitea](https://gitea.home.glhfgg.info/botbot/tt3de):
     ```bash
-    git clone <repo_url>
+    git clone git@gitea.home.glhfgg.info:botbot/tt3de.git
     ```
 2. Install uv (if needed):
     ```bash
@@ -62,7 +62,8 @@ To set up a development version of this engine:
     PYTHONPATH=python uv run python demos/3d/some_models.py
     ```
 
-    Browse every ``demos/2d`` and ``demos/3d`` script from one Textual menu:
+    Browse every ``demos/2d`` and ``demos/3d`` script from one Textual menu, and
+    filter them by tag (``game``, ``basics``, ``lights``...) or by words:
 
     ```bash
     uv run python demos/all.py

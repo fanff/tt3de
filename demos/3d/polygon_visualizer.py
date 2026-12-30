@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+"""Polygon visualizer: a square, a circle and the axis gizmos."""
+
 from time import time
 from pyglm import glm
 
@@ -15,6 +17,8 @@ from tt3de.textual.debugged_view import DebuggedView
 from tt3de.textual_standalone import TT3DViewStandAlone
 
 from tt3de.tt_3dnodes import TT3DNode
+
+DEMO_TAGS = ("basics",)
 
 
 class PolygonVisualizer(TT3DViewStandAlone):

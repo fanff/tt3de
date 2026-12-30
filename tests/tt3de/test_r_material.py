@@ -363,8 +363,8 @@ class Test_ShaderPySetShaderFrameCompiled(unittest.TestCase):
 
 
 class Test_ShaderPySetShaderResolutionCompiled(unittest.TestCase):
-    """``MaterialBufferPy.set_shader_resolution`` updates ``tt_Resolution`` like
-    ``tt_Time``."""
+    """``tt_Resolution`` is the size of the shaded buffer, until
+    ``MaterialBufferPy.set_shader_resolution`` gives another value."""
 
     _DUMMY_SRC = dedent(
         """
@@ -415,12 +415,32 @@ class Test_ShaderPySetShaderResolutionCompiled(unittest.TestCase):
         mat_idx = mb.add_shader(shader_mat)
         self.assertEqual(mat_idx, 0)
 
+        # the test buffer is 4 cells wide
         cell_default = self._apply_shader_at_origin(mb, mat_idx)
-        self.assertEqual(cell_default["f_r"], int(1.0 / 100.0 * 256.0))
+        self.assertEqual(cell_default["f_r"], int(4.0 / 100.0 * 256.0))
 
         mb.set_shader_resolution(mat_idx, 50.0, 10.0)
         cell_scaled = self._apply_shader_at_origin(mb, mat_idx)
         self.assertEqual(cell_scaled["f_r"], int(50.0 / 100.0 * 256.0))
+
+    def test_resolution_needs_no_register_argument(self):
+        bytecode, reg_settings = all_passes_compilation(
+            self._DUMMY_SRC, "dummy_res_r", {GLOBAL_VAR_TT_RESOLUTION: glm.vec2}
+        )
+        mb = MaterialBufferPy()
+        mat_idx = mb.add_shader(
+            materials.ShaderPy(
+                bytecode,
+                register_seed=reg_settings.get_register_list(),
+                ssa_json=reg_settings.ssa_json(),
+            )
+        )
+        cell = self._apply_shader_at_origin(mb, mat_idx)
+        self.assertEqual(cell["f_r"], int(4.0 / 100.0 * 256.0))
+
+        mb.set_shader_resolution(mat_idx, 50.0, 10.0)
+        cell = self._apply_shader_at_origin(mb, mat_idx)
+        self.assertEqual(cell["f_r"], int(50.0 / 100.0 * 256.0))
 
     def test_set_shader_resolution_wrong_material_raises(self):
         mb = MaterialBufferPy()

@@ -26,6 +26,8 @@ from tt3de.textual_standalone import TT3DViewStandAlone
 from tt3de.tt3de import find_glyph_indices_py  # type: ignore[reportMissingImports]
 from tt3de.tt_2dnodes import TT2DNode, TT2DUnitSquare
 
+DEMO_TAGS = ("basics", "textures", "transparency", "assets")
+
 
 class BouncingClock(TT3DViewStandAlone):
     def initialize(self) -> None:

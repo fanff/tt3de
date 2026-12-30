@@ -6,7 +6,8 @@ The main implementation is in `python/tt3de/ttsl/compiler.py`, and the IR/CFG da
 ## Example TTSL source
 
 Built-in names follow the OpenGL/GLSL `gl_<CamelCase>` convention as `tt_<CamelCase>`
-(see [TTSL spec](ttsl.md), including **Shipped** vs **Planned** rows).
+(see the [TTSL spec](ttsl.md)). For the supported syntax and functions, see
+[What you can write in TTSL](ttsl_authoring.md); for failures, the [error guide](ttsl_errors.md).
 
 ### `globals_dict`: what goes in it
 
@@ -24,25 +25,27 @@ Built-in names follow the OpenGL/GLSL `gl_<CamelCase>` convention as `tt_<CamelC
 
 The shader entry function may still list `tt_FragCoord` (or other builtins above) as parameters; that pins them to explicit parameter slots instead of the default implicit mapping.
 
-**Engine uniforms** — **include in `globals_dict` for each name the shader reads**. If the source references `tt_Time` but `globals_dict` omits `tt_Time`, compilation does not treat it as a declared uniform. When present, the entry maps the name to the host type and ties register allocation to the runtime hooks below:
+**Engine uniforms** — **include in `globals_dict` for each name the shader reads**. If the source references `tt_Time` but `globals_dict` omits `tt_Time`, compilation does not treat it as a declared uniform. When present, the entry maps the name to the host type. The engine finds the register by the name and writes the value at each frame; the calls below give one material its own value, which the engine then leaves alone:
 
-| Name | `globals_dict` value (type) | Runtime update / register |
+| Name | `globals_dict` value (type) | Set by the engine from / own value of one material |
 |------|----------------------------|---------------------------|
-| `tt_Time` | `float` | `MaterialBufferPy.set_shader_time`, `ShaderPy.time_f32_reg` |
-| `tt_DeltaTime` | `float` | `set_shader_delta_time`, `delta_time_f32_reg` |
-| `tt_Frame` | `int` | compiler seeds `0`; `set_shader_frame`, `frame_i32_reg` (saturates at `i32::MAX`) |
-| `tt_Resolution` | `glm.vec2` | seeds `(1, 1)`; `set_shader_resolution`, `resolution_v2_reg` |
-| `tt_Near` | `float` | seeds `0.1`; `set_shader_near`, `near_f32_reg` |
-| `tt_Far` | `float` | seeds `100.0`; `set_shader_far`, `far_f32_reg` |
+| `tt_Time` | `float` | `RustRenderContext.set_clock` (called by the view at each frame) / `MaterialBufferPy.set_shader_time` |
+| `tt_DeltaTime` | `float` | `set_clock` / `set_shader_delta_time` |
+| `tt_Frame` | `int` | compiler seeds `0`; `set_clock` / `set_shader_frame` (saturates at `i32::MAX`) |
+| `tt_Resolution` | `glm.vec2` | set by the renderer to the size of the drawn buffer; `set_shader_resolution` replaces it |
+| `tt_Near` | `float` | seeds `0.1`; the camera given to `RustRenderContext.render` / `set_shader_near` |
+| `tt_Far` | `float` | seeds `100.0`; the camera given to `render` / `set_shader_far` |
 
 **User uniforms** — any other name referenced from shader code is declared the same way (string key → type in `globals_dict`). They use the **same register banks** as engine uniforms; the compiler picks concrete indices, and you must **seed** those slots before Cranelift runs.
+
+**Uniform arrays** — declare `(type, length)`, for example `{"u_centers": (glm.vec3, 8)}`. The compiler turns it into the uniforms `u_centers[0]` … `u_centers[7]`, each with its own register, and `u_centers[i]` in the source reads one of them, so the index must be a compile-time constant. `reg_settings.set_variable("u_centers", [...])` seeds all the elements, `set_variable("u_centers[2]", ...)` one of them. `set_shader_uniform` accepts the same two forms at run time; `get_shader_uniform` and `shader_uniforms` only know the element names.
 
 **Wiring user uniforms after `all_passes_compilation`**
 
 1. Put each uniform name and its **type object** in `globals_dict` (for example `{"u_color": glm.vec3, "u_uv_bias": glm.vec2}`).
 2. Call `reg_settings.set_variable("u_color", glm.vec3(0.2, 0.4, 0.6))` (and likewise for every uniform register you care about). Uniforms you never seed read as **numeric zero** / **false** (Rust register banks start cleared).
 3. Pass the snapshot into the renderer: `register_seed=reg_settings.get_register_list()` and `ssa_json=reg_settings.ssa_json()` on `ShaderPy`.
-4. Optional **engine** uniforms (`tt_Time`, …) still use `ShaderPy.time_f32_reg` (etc.) and `MaterialBufferPy.set_shader_time` so values can change every frame **without** rebuilding the material. User uniforms have **no** `MaterialBufferPy` setters today: `add_shader` copies the seed banks once, so changing a user uniform means rebuilding `ShaderPy` / re-`add_shader` (or adding a host API later).
+4. **Engine** uniforms (`tt_Time`, …) need no wiring: the engine finds them by name and feeds them at each frame (the `ShaderPy.*_reg` arguments are optional). User uniforms are set by name: `add_shader` copies the seed banks once as starting values, then `MaterialBufferPy.set_shader_uniform(material_id, "u_color", glm.vec3(...))` changes one for the next frame, with no rebuild. `get_shader_uniform` reads a value back and `shader_uniforms` lists the names and types a material accepts. `rc.set_global_uniform(name, value)` sets a name in every shader that declares it, and `node.set_uniform(name, value)` gives one node its own value.
 
 ```python
 from pyglm import glm
@@ -122,11 +125,9 @@ def shade(tt_FragCoord: vec2) -> tuple[vec4, vec4, int]:
 
 Compile it with the same `globals_dict={"tt_Time": float}` shape as the minimal example (no alternate `"time"` key).
 
-**Texture sampling:** `tt_texture(tex_index: int, coord: vec2) -> vec4` is lowered in the SSA IR. In `Shader` materials the Rust runtime passes the live `TextureBuffer` into the compiled function. `tt_texelFetch` is not implemented yet.
+**Texture sampling:** `tt_texture(tex_index: int, coord: vec2) -> vec4` is lowered in the SSA IR. In `Shader` materials the Rust runtime passes the live `TextureBuffer` into the compiled function. `tt_texel(tex_index: int, col: int, row: int) -> vec4` reads one exact texel the same way.
 
 **Light accessors:** `tt_lightCount()`, `tt_lightType(i)`, `tt_lightColor(i)`, `tt_lightDirection(i)`, `tt_lightPosition(i)`, and `tt_lightAttenuation(i)` are compiler built-ins (not `globals_dict` keys). Cranelift lowers them to libcalls against the bound `LightBuffer`. `RustRenderContext.render` updates view-space fields before material apply.
-
-Note: `glm.mix` is not yet typable in `type_of(...)`, so prefer arithmetic or other supported ops until mix is wired end-to-end.
 
 ## Where compilation starts
 
@@ -193,6 +194,7 @@ It tracks:
 Important methods:
 
 - `compile_stmt(...)`: compiles statements (`Assign`, `AnnAssign`, `If`, `Return`, etc.)
+- `compile_for(...)`: unrolls `for i in range(...)`; `IntConstantFolder` replaces the loop variable by its value and computes int constants
 - `compile_expr(...)`: compiles expressions (`BinOp`, `Call`, `Compare`, vector member access, ...)
 - `type_of(...)`: enforces type rules and resolves expression result types
 
@@ -200,20 +202,16 @@ The compiler is strongly typed at IR level (`IRType`): `F32`, `I32`, `BOOL`, `V2
 
 ## Supported language features (current code)
 
-The current implementation supports a focused shader-style subset:
+[What you can write in TTSL](ttsl_authoring.md) is the reference for users.
+Implementation notes on the gaps:
 
-- scalar and vector arithmetic (`+`, `-`, `*`, `/`)
-- comparisons (`>`, `>=`, `<`, `<=`)
-- conditionals (`if` / `else`)
-- returns (must be a 3-tuple `(vec4, vec4, int)`; see example above)
-- vector constructors (`vec2`, `vec3`, `vec4`, including `glm.vec*`)
-- unary `-` on numeric / vector types
-- math calls: bare `sin`, `abs`; `glm.sin` (SSA `sin` / `abs`). Bare `cos` / `glm.cos` fail at IR emit today (`opcode_for_uniop` only maps `sin`, `abs`, `floor`, `ceil`, `fract`, `normalize`). Cranelift can lower an SSA `cos` op if one is emitted.
-- vector component reads (`.x`, `.y`, `.z`, `.w`)
+- `while` crashes in `compile_while`, which reads `Temp.index` (no such attribute).
+- Local `bool` variables fail at bytecode emission: there is no `STORE_BOOL` form.
+- `abs`, `sin` and the other unary functions accept an `int` in `type_of`, but have
+  no `I32` form, so they fail at bytecode emission.
+- Assigning to a component (`v.x = ...`) is accepted but has no effect.
 
-`compile_glm_tool_call` can lower `glm.mix` to `MIX_*`, but `glm.mix(...)` does not type-check yet because `type_of` does not handle the `mix` attribute path—use other expressions until that is fixed.
-
-When unsupported syntax is encountered, the compiler raises `CompileError` or `NotImplementedError`.
+When unsupported syntax is encountered, the compiler usually raises `CompileError` or `NotImplementedError`; the [error guide](ttsl_errors.md) lists the exceptions.
 
 ## Middle-end: CFG and SSA
 
@@ -232,11 +230,14 @@ This gives a cleaner representation for optimization/lowering and for determinis
 `PassPhiNodeLowering` removes SSA phi instructions by inserting edge copies.
 It handles critical edges by splitting them when needed.
 
-`RegisterAllocatorPass` then maps each typed temp to the typed register banks
-(`[T; 256]` per kind in Rust; the allocator walks indices `1..255` and reserves slots that
-must not alias material-bridge inputs such as default UV extrusion `v3` indices).
+`RegisterAllocatorPass` then gives a register number to each typed temp. Only the
+**inputs** (uniforms, built-ins, parameters) use a real register when the shader runs: they
+are allocated first, in the banks `[T; 256]` of Rust, and more than 255 per type is an
+error. Slots that would alias material-bridge inputs, such as the default UV extrusion
+`v3` indices, are reserved.
 
-Constants are also assigned registers, because final opcodes carry register ids rather than literal payloads.
+Constants and temporaries live in Cranelift values. Their numbers only appear in the
+bytecode dump and have no upper bound, so the length of a shader is not limited by registers.
 
 ## Back-end: bytecode emission
 
@@ -247,7 +248,9 @@ Constants are also assigned registers, because final opcodes carry register ids 
 - resolves block labels to instruction addresses for jumps
 - outputs fixed-width instruction words (6 integers each)
 
-Finally, instructions are flattened and packed into a `bytes` object.
+Finally, `pack_bytecode` packs the instructions into a `bytes` object, one byte per number.
+A jump address or register above 255 does not fit and is written as `255`; the exact numbers
+are in `CompilationStateResult.final_byte_code`. Nothing executes these bytes.
 
 ## Key files
 

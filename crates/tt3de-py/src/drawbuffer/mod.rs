@@ -11,8 +11,10 @@ use std::sync::Arc;
 use tt3de_core::drawbuffer::drawbuffer::*;
 use tt3de_core::drawbuffer::glyphset::*;
 pub mod segment_cache;
+pub mod textual_export;
 use crate::utils::{convert_glm_vec2, convert_glm_vec3};
 use segment_cache::*;
+use textual_export::TextualExporter;
 
 #[pyclass]
 pub struct DrawingBufferPy {
@@ -32,6 +34,8 @@ pub struct DrawingBufferPy {
     color_triplet_class: Py<PyAny>,
 
     seg_cache: SegmentCache,
+    /// State of the run-merging export used by the Textual widgets (`to_textual_strips`).
+    textual_exporter: TextualExporter,
 
     pub default_segment: Py<PyAny>,
 }
@@ -102,6 +106,14 @@ impl DrawingBufferPy {
             &segment_class,
             &style_class,
         );
+        let textual_exporter = TextualExporter::new(
+            py,
+            4,
+            segment_class.clone().unbind(),
+            style_class.clone().unbind(),
+            color_class.clone().unbind(),
+            default_segment.getattr(py, "style")?,
+        );
         let (material_parallel_threads, material_pool) = material_parallelism_from_py(spec);
         Ok(DrawingBufferPy {
             opaque_db: DrawBuffer::new(max_row, max_col, 10.0, flip_x, flip_y),
@@ -115,6 +127,7 @@ impl DrawingBufferPy {
             color_class: color_class.into(),
             color_triplet_class: color_triplet_class.into(),
             seg_cache: segment_cache,
+            textual_exporter,
             default_segment,
         })
     }
@@ -149,17 +162,20 @@ impl DrawingBufferPy {
     }
     //set the number of bit for every channel of the front color.
     pub fn set_bit_size_front(&mut self, r: u8, g: u8, b: u8) {
-        self.seg_cache.set_bit_size_front(r, g, b)
+        self.seg_cache.set_bit_size_front(r, g, b);
+        self.textual_exporter.set_bit_size_front(r, g, b);
     }
     // set the number of bit for every channel of the back color.
     pub fn set_bit_size_back(&mut self, r: u8, g: u8, b: u8) {
-        self.seg_cache.set_bit_size_back(r, g, b)
+        self.seg_cache.set_bit_size_back(r, g, b);
+        self.textual_exporter.set_bit_size_back(r, g, b);
     }
 
     fn hard_clear(&mut self, init_value: f32) {
         self.opaque_db.clear_depth(init_value);
         self.opaque_db.clear_pixinfo();
-        self.opaque_db.canvas.fill(CANVAS_CELL_INIT);
+        // keeps the finished frame when a shader reads it (tt_previousFront, ...)
+        self.opaque_db.clear_canvas();
         self.transparent_db.clear_depth(init_value);
         self.transparent_db.clear_pixinfo();
         self.transparent_db.canvas.fill(CANVAS_CELL_INIT);
@@ -317,6 +333,28 @@ impl DrawingBufferPy {
             .set_canvas_content(row, col, frontc, backc, glyph)
     }
 
+    /// Write `text` on the canvas from the cell (`row`, `col`); see `DrawBuffer::draw_text`.
+    /// Colors are `(r, g, b)` or `(r, g, b, a)`. Returns the number of cells written.
+    #[pyo3(
+        signature = (row, col, text, front=vec![255, 255, 255], back=None, skip_spaces=false),
+        text_signature = "($self, row, col, text, front=(255, 255, 255), back=None, skip_spaces=False)"
+    )]
+    fn draw_text(
+        &mut self,
+        row: i64,
+        col: i64,
+        text: &str,
+        front: Vec<u8>,
+        back: Option<Vec<u8>>,
+        skip_spaces: bool,
+    ) -> PyResult<usize> {
+        let front = color_from_channels(&front)?;
+        let back = back.as_deref().map(color_from_channels).transpose()?;
+        self.opaque_db
+            .draw_text(row, col, text, front, back, skip_spaces)
+            .map_err(unknown_glyph_error)
+    }
+
     fn get_canvas_cell(&self, py: Python, r: usize, c: usize) -> Py<PyDict> {
         let cell = self.opaque_db.get_canvas_cell(r, c);
         let dict = PyDict::new(py); // this will be super slow
@@ -433,20 +471,96 @@ impl DrawingBufferPy {
 
         PyList::new(py, outer_rows).unwrap().into()
     }
+
+    /// Same picture as `to_textual_2`, built for speed on the Textual side: cells that
+    /// share the same reduced colours are merged into one `Segment` per run.
+    /// Returns one list of segments per row; every row is `max_x - min_x` cells wide.
+    fn to_textual_strips<'py>(
+        &mut self,
+        py: Python<'py>,
+        min_x: usize,
+        max_x: usize,
+        min_y: usize,
+        max_y: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.textual_exporter.export_rows(
+            py,
+            &self.opaque_db.canvas,
+            self.max_row,
+            self.max_col,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        )
+    }
+
+    /// Same picture again, as one string per row: the text Textual's `Strip.render`
+    /// produces for that row on a truecolor console. Creates no segment and no style.
+    fn to_textual_ansi<'py>(
+        &self,
+        py: Python<'py>,
+        min_x: usize,
+        max_x: usize,
+        min_y: usize,
+        max_y: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.textual_exporter.export_ansi_rows(
+            py,
+            &self.opaque_db.canvas,
+            self.max_row,
+            self.max_col,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        )
+    }
+
+    /// Number of `Style` objects held by the `to_textual_strips` cache.
+    pub fn get_style_cache_size(&self) -> usize {
+        self.textual_exporter.style_count()
+    }
 }
 
-/// Finds the glyph index for the given character.
+fn unknown_glyph_error(glyph: char) -> PyErr {
+    PyValueError::new_err(format!(
+        "{glyph:?} is not in the glyph table (see get_glyph_set())"
+    ))
+}
+
+/// `(r, g, b)` is opaque; `(r, g, b, a)` is taken as is.
+fn color_from_channels(channels: &[u8]) -> PyResult<Color> {
+    match *channels {
+        [r, g, b] => Ok(Color::new(r, g, b, 255)),
+        [r, g, b, a] => Ok(Color::new(r, g, b, a)),
+        _ => Err(PyValueError::new_err(format!(
+            "a color is (r, g, b) or (r, g, b, a), got {} values",
+            channels.len()
+        ))),
+    }
+}
+
+fn glyph_index_or_error(glyph: char) -> PyResult<u8> {
+    find_glyph_index(glyph).ok_or_else(|| unknown_glyph_error(glyph))
+}
+
+/// Index of a character in the glyph table, from 0 to 255.
 ///
-/// # Arguments
-///
-/// * `input` - A single character for which the glyph index is to be found.
-///
-/// # Returns
-///
-/// The glyph index as an `i8`.
+/// Raises ``ValueError`` for a character the table does not have.
 #[pyfunction(text_signature = "(input)")]
-pub fn find_glyph_indices_py(input: char) -> i8 {
-    find_glyph_index(input)
+pub fn find_glyph_indices_py(input: char) -> PyResult<u8> {
+    glyph_index_or_error(input)
+}
+
+/// Indices in the glyph table of every character of ``text``, in order.
+///
+/// Raises ``ValueError`` for a character the table does not have.
+#[pyfunction(text_signature = "(text)")]
+pub fn glyph_indices(text: &str) -> PyResult<Vec<usize>> {
+    text.chars()
+        .map(|glyph| glyph_index_or_error(glyph).map(usize::from))
+        .collect()
 }
 
 #[pyfunction(text_signature = "(input)")]

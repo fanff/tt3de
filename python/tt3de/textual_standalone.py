@@ -11,6 +11,7 @@ from textual.strip import Strip
 
 from tt3de.glm_camera import GLMCamera
 from tt3de.render_context_rust import RustRenderContext
+from tt3de.textual.prerendered_strip import console_is_truecolor
 
 
 class FrameTimings:
@@ -42,11 +43,14 @@ class TT3DViewStandAlone(Container):
         target_fps: int = 24,
         # parameters for the render context
         vertex_buffer_size=4096,
+        uv_buffer_size=1024,
+        vertex_2d_buffer_size=1024,
         geometry_buffer_size=256,
         primitive_buffer_size=4096,
         transform_buffer_size=64,
         texture_buffer_size=32,
         material_buffer_size=256,
+        auto_grow_buffers: bool = True,
         # parameters for the camera
         use_left_hand_perspective=True,
         zoom_2d: float = 1.0,
@@ -75,11 +79,14 @@ class TT3DViewStandAlone(Container):
             90,
             90,
             vertex_buffer_size=vertex_buffer_size,
+            uv_buffer_size=uv_buffer_size,
+            vertex_2d_buffer_size=vertex_2d_buffer_size,
             geometry_buffer_size=geometry_buffer_size,
             primitive_buffer_size=primitive_buffer_size,
             transform_buffer_size=transform_buffer_size,
             texture_buffer_size=texture_buffer_size,
             material_buffer_size=material_buffer_size,
+            auto_grow_buffers=auto_grow_buffers,
         )
 
         self.initialize()
@@ -125,6 +132,7 @@ class TT3DViewStandAlone(Container):
         if crop.width == 0:
             return [Strip([]) for h in range(crop.height)]
 
+        prerender = console_is_truecolor(self.app.console)
         ts = time()
         target_dt = 0 if self.target_dt is None else self.target_dt
         if ts > self.last_frame_time + target_dt:
@@ -132,13 +140,13 @@ class TT3DViewStandAlone(Container):
             self.update_frame()
 
             ts = time()
-            result = self.rc.to_textual_2(crop)
+            result = self.rc.to_textual_2(crop, prerender=prerender)
             if self.is_debugged():
                 self.frame_timings.to_textual_duration = time() - ts
             self.last_frame_time = time()
             return result
         else:
-            result = self.rc.to_textual_2(crop)
+            result = self.rc.to_textual_2(crop, prerender=prerender)
             return result
 
     @abstractmethod
@@ -161,6 +169,8 @@ class TT3DViewStandAlone(Container):
             return self.update_frame_debugged()
         if self.size.width > 1 and self.size.height > 1:
             ts = time()
+            # tt_Time, tt_DeltaTime and tt_Frame of every shader that reads them
+            self.rc.set_clock(self.time_since_start())
             self.update_step(
                 min(ts - self.last_frame_time, 0.5)
             )  # time since last frame
@@ -179,6 +189,7 @@ class TT3DViewStandAlone(Container):
     def update_frame_debugged(self):
         if self.size.width > 1 and self.size.height > 1:
             ts = time()
+            self.rc.set_clock(self.time_since_start())
             self.update_step(
                 min(ts - self.last_frame_time, 0.5)
             )  # time since last frame

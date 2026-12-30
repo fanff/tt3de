@@ -1,11 +1,13 @@
 name: Fast Checks
 
+# Off: the Gitea server has no runner yet, so automatic runs would stay queued.
+# To turn it back on, uncomment the triggers below.
 on:
-  pull_request:
-  push:
-    branches:
-      - master
   workflow_dispatch:
+  # pull_request:
+  # push:
+  #   branches:
+  #     - master
 
 permissions:
   contents: read
@@ -32,8 +34,14 @@ jobs:
           fi
 
   python-build-and-tests:
-    name: Maturin Develop + Pytest
+    name: Maturin Develop + Pytest (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,7 +51,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
         with:
