@@ -6,21 +6,19 @@
 
 name: PyPI
 
-# Off: the Gitea server has no runner yet, so automatic runs would stay queued.
-# To turn it back on, uncomment the triggers below.
+# Triggers: only on v* tags pushed to GitHub (the secondary remote).
+# Build (never publish) the wheels on PRs that touch packaging, so breakage
+# shows up in review instead of on release day.
 on:
-  workflow_dispatch:
-  # push:
-  #   tags:
-  #     - "v*"
-  # # Build (never publish) the wheels when packaging inputs change, so breakage
-  # # shows up in review instead of on release day.
-  # pull_request:
-  #   paths:
-  #     - ".github/workflows/pypi.yml"
-  #     - "pyproject.toml"
-  #     - "Cargo.lock"
-  #     - "**/Cargo.toml"
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - ".github/workflows/pypi.yml"
+      - "pyproject.toml"
+      - "Cargo.lock"
+      - "**/Cargo.toml"
 
 permissions:
   contents: read
@@ -34,14 +32,6 @@ jobs:
         platform:
           - runner: ubuntu-latest
             target: x86_64
-          # - runner: ubuntu-latest
-          #   target: aarch64
-          # - runner: ubuntu-latest
-          #   target: armv7
-          # - runner: ubuntu-latest
-          #   target: s390x
-          # - runner: ubuntu-latest
-          #   target: ppc64le
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,46 +44,13 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t pypy3.11
+          args: --release --out dist -i 3.13 3.14 3.15
           sccache: "true"
           manylinux: auto
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
           name: wheels-linux-${{ matrix.platform.target }}
-          path: dist
-
-  musllinux:
-    runs-on: ${{ matrix.platform.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - runner: ubuntu-latest
-            target: x86_64
-          # - runner: ubuntu-latest
-          #   target: aarch64
-          # - runner: ubuntu-latest
-          #   target: armv7
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: 3.x
-      - name: Build wheels
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.platform.target }}
-          args: --release --out dist -i 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t pypy3.11
-          sccache: "true"
-          manylinux: musllinux_1_2
-      - name: Upload wheels
-        uses: actions/upload-artifact@v4
-        with:
-          name: wheels-musllinux-${{ matrix.platform.target }}
           path: dist
 
   windows:
@@ -104,8 +61,6 @@ jobs:
         platform:
           - runner: windows-latest
             target: x64
-          # - runner: windows-latest
-          #   target: x86
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -114,8 +69,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: |
-            3.11
-            3.12
             3.13
             3.14
             3.15
@@ -138,8 +91,6 @@ jobs:
       fail-fast: false
       matrix:
         platform:
-          # - runner: macos-12
-          #   target: x86_64
           - runner: macos-15
             target: aarch64
     steps:
@@ -150,8 +101,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: |
-            3.11
-            3.12
             3.13
             3.14
             3.15
@@ -189,7 +138,7 @@ jobs:
     name: Release
     runs-on: ubuntu-latest
     if: "startsWith(github.ref, 'refs/tags/')"
-    needs: [linux, musllinux, windows, macos, sdist]
+    needs: [linux, windows, macos, sdist]
     steps:
       - uses: actions/setup-node@v4
         with:
